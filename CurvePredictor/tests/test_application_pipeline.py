@@ -23,6 +23,7 @@ class RunPredictionTests(unittest.TestCase):
     def test_csv_data_is_adapted_and_sent_to_model_runner(self):
         prices = sample_prices()
         runner = Mock(return_value={"crash_probability": 0.25})
+        mode2_runner = Mock(return_value={"crash_probability": 0.15})
 
         run = run_prediction(
             data_mode="csv",
@@ -31,6 +32,7 @@ class RunPredictionTests(unittest.TestCase):
             k=3,
             k_target=3,
             model_runner=runner,
+            mode2_runner=mode2_runner,
         )
 
         self.assertEqual(run.asset_count, 3)
@@ -38,10 +40,13 @@ class RunPredictionTests(unittest.TestCase):
         self.assertTrue(run.prices.equals(prices))
         self.assertEqual(run.data_report["provider"], "User-uploaded CSV")
         self.assertEqual(run.model_output["crash_probability"], 0.25)
+        self.assertEqual(run.mode2_output["crash_probability"], 0.15)
         prior_inputs, active_inputs, asset_count, k_prior, k, k_target = runner.call_args.args
         self.assertEqual(asset_count, 3)
         self.assertEqual((k_prior, k, k_target), (2, 3, 3))
         self.assertEqual(runner.call_args.kwargs["B"], -0.1)
+        self.assertEqual(mode2_runner.call_args.kwargs["B"], -0.1)
+        self.assertEqual(mode2_runner.call_args.args[3:], (2, 3, 3))
         self.assertEqual(prior_inputs[0], [10.0, 11.0, 12.0])
         self.assertEqual(active_inputs[0], [12.0, 13.0, 14.0, 15.0])
 
@@ -49,6 +54,7 @@ class RunPredictionTests(unittest.TestCase):
         for b_percent, expected_b in [(-100, -1.0), (-50, -0.5), (0, 0.0)]:
             with self.subTest(b_percent=b_percent):
                 runner = Mock(return_value={"crash_probability": 0.25})
+                mode2_runner = Mock(return_value={"crash_probability": 0.15})
 
                 run = run_prediction(
                     data_mode="csv",
@@ -58,9 +64,11 @@ class RunPredictionTests(unittest.TestCase):
                     k_target=3,
                     b_percent=b_percent,
                     model_runner=runner,
+                    mode2_runner=mode2_runner,
                 )
 
                 self.assertEqual(runner.call_args.kwargs["B"], expected_b)
+                self.assertEqual(mode2_runner.call_args.kwargs["B"], expected_b)
                 self.assertEqual(run.b_percent, float(b_percent))
 
     def test_invalid_b_percent_is_rejected_before_loading_market_data(self):
@@ -91,6 +99,7 @@ class RunPredictionTests(unittest.TestCase):
         prices = sample_prices()
         loader = Mock(return_value=(prices, {"provider": "fixture"}))
         runner = Mock(return_value={"crash_probability": 0.1})
+        mode2_runner = Mock(return_value={"crash_probability": 0.2})
 
         run_prediction(
             data_mode="market",
@@ -103,11 +112,13 @@ class RunPredictionTests(unittest.TestCase):
             k_target=3,
             market_data_loader=loader,
             model_runner=runner,
+            mode2_runner=mode2_runner,
         )
 
         self.assertEqual(loader.call_args.kwargs["required_rows"], 6)
         self.assertEqual(loader.call_args.kwargs["interval"], "1d")
         runner.assert_called_once()
+        mode2_runner.assert_called_once()
 
     def test_short_csv_reports_actual_complete_observations_before_model(self):
         runner = Mock()

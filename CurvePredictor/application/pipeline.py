@@ -27,6 +27,7 @@ class PredictionRun:
     k_prior: int
     k: int
     k_target: int
+    mode2_output: dict[str, Any] | None = None
     b_percent: float = -10.0
 
 
@@ -45,6 +46,8 @@ def run_prediction(
     replace_incomplete: bool = True,
     market_data_loader: Callable[..., tuple[pd.DataFrame, dict]] | None = None,
     model_runner: Callable[..., dict] | None = None,
+    mode2_runner: Callable[..., dict] | None = None,
+    include_mode2: bool = True,
 ) -> PredictionRun:
     """Load, validate, adapt, and execute a single model run.
 
@@ -141,11 +144,24 @@ def run_prediction(
         k_target,
         B=b_percent / 100.0,
     )
+    mode2_output = None
+    if include_mode2:
+        runner_mode2 = mode2_runner or algorithm.run_algorithm_mode2
+        mode2_output = runner_mode2(
+            prior_inputs,
+            active_inputs,
+            asset_count,
+            k_prior,
+            k,
+            k_target,
+            B=b_percent / 100.0,
+        )
 
     return PredictionRun(
         prices=prices,
         data_report=data_report,
         model_output=model_output,
+        mode2_output=mode2_output,
         asset_count=asset_count,
         k_prior=k_prior,
         k=k,

@@ -6,6 +6,7 @@ be excluded and optionally replaced by eligible assets from the same universe.
 from __future__ import annotations
 
 import datetime as dt
+from pathlib import Path
 from typing import Iterable
 
 import numpy as np
@@ -115,6 +116,11 @@ def fetch_stock_data(tickers: list[str], end_date, interval: str = "1d", require
 
     try:
         import yfinance as yf
+        cache_dir = Path(__file__).resolve().parents[1] / "artifacts" / "yfinance_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        set_cache_location = getattr(yf, "set_tz_cache_location", None)
+        if callable(set_cache_location):
+            set_cache_location(str(cache_dir))
         downloaded = yf.download(
             tickers=tickers,
             start=start.isoformat(),

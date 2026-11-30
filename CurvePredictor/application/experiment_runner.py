@@ -190,6 +190,7 @@ def run_k_target_experiment(
     def run_with_shared_market_data(**kwargs) -> PredictionRun:
         if kwargs["data_mode"] == "market":
             kwargs["market_data_loader"] = load_market_data_once
+        kwargs["include_mode2"] = False
         return run_prediction(**kwargs)
 
     return run_experiment(configurations, prediction_runner=run_with_shared_market_data)
@@ -335,6 +336,7 @@ def run_portfolio_size_experiment(
 
     def run_with_shared_portfolio(**kwargs) -> PredictionRun:
         kwargs["market_data_loader"] = load_shared_portfolio
+        kwargs["include_mode2"] = False
         return run_prediction(**kwargs)
 
     return run_experiment(configurations, prediction_runner=run_with_shared_portfolio)
@@ -442,6 +444,7 @@ def run_k_experiment(
 
     def run_with_shared_market_data(**kwargs) -> PredictionRun:
         kwargs["market_data_loader"] = load_market_data_once
+        kwargs["include_mode2"] = False
         return run_prediction(**kwargs)
 
     return run_experiment(configurations, prediction_runner=run_with_shared_market_data)
@@ -553,6 +556,7 @@ def run_b_experiment(
 
     def run_with_shared_market_data(**kwargs) -> PredictionRun:
         kwargs["market_data_loader"] = load_market_data_once
+        kwargs["include_mode2"] = False
         return run_prediction(**kwargs)
 
     return run_experiment(configurations, prediction_runner=run_with_shared_market_data)

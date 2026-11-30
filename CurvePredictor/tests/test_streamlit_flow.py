@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import patch
+from pathlib import Path
 
 import pandas as pd
 from streamlit.testing.v1 import AppTest
@@ -9,7 +10,8 @@ from application.pipeline import InsufficientObservationsError
 
 class PredictorPageTests(unittest.TestCase):
     def make_results_page(self):
-        page = AppTest.from_file("pages/1_Predictor_Engine.py").run(timeout=20)
+        page_path = Path(__file__).resolve().parents[1] / "pages" / "1_Predictor_Engine.py"
+        page = AppTest.from_file(str(page_path)).run(timeout=20)
         page.session_state["tickers"] = ["AAA", "BBB", "CCC"]
         page.session_state["step"] = 2
         page.run(timeout=20)
@@ -45,15 +47,18 @@ class PredictorPageTests(unittest.TestCase):
         page = self.make_results_page()
         model_output = {"q": 0.5, "p_star": 0.05, "I_q": 0.1, "crash_probability": 0.01}
 
-        with patch("method.algorithm.run_algorithm", return_value=model_output) as run_algorithm:
+        with patch("method.algorithm.run_algorithm", return_value=model_output) as run_algorithm, patch(
+            "method.algorithm.run_algorithm_mode2", return_value=model_output
+        ) as run_algorithm_mode2:
             page.run(timeout=20)
 
         self.assertFalse(page.exception)
         self.assertIn("Simulation Results", [item.value for item in page.header])
         self.assertTrue(
-            any("Model probability" in metric.label for metric in page.metric)
+            any("Probability of at least" in metric.label for metric in page.metric)
         )
         run_algorithm.assert_called_once()
+        run_algorithm_mode2.assert_not_called()
 
 
 if __name__ == "__main__":

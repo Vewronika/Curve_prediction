@@ -1,6 +1,7 @@
 import streamlit as st
 import datetime
 import math
+from uuid import uuid4
 from data_acess import provider
 import plotly.express as px
 import pandas as pd
@@ -118,7 +119,7 @@ if st.session_state.step == 1:
                 elif "ui_company_selection" not in st.session_state:
                     st.session_state["ui_company_selection"] = ui_labels.copy()
 
-                with st.popover("Choose companies", use_container_width=True):
+                with st.popover("Choose companies", width="stretch"):
                     st.write("Select the companies to include. Changing the range above resets the selection to all companies in that range. Incomplete assets may be excluded and replaced from this same universe.")
                     selected_labels = st.multiselect(
                         "Review and Filter Companies",
@@ -163,7 +164,7 @@ if st.session_state.step == 1:
                 )
 
                 with st.expander("Preview uploaded data", expanded=True):
-                    st.dataframe(custom_df.head(), use_container_width=True)
+                    st.dataframe(custom_df.head(), width="stretch")
 
             except ValueError as exc:
                 st.session_state.pop("custom_df", None)
@@ -181,7 +182,7 @@ if st.session_state.step == 1:
         block_next_step = True
         st.warning("Please upload a CSV file to continue.")
 
-    st.button("Continue to model settings →", on_click=next_step, type="primary", disabled=block_next_step, use_container_width=True)
+    st.button("Continue to model settings →", on_click=next_step, type="primary", disabled=block_next_step, width="stretch")
 
 # ==========================================
 # STEP 2: TIMEFRAME & MATH CONFIGURATION
@@ -366,7 +367,7 @@ elif st.session_state.step == 2:
                 or not csv_history_valid
                 or not market_date_valid
             ),
-            use_container_width=True,
+            width="stretch",
         )
 
 # ==========================================
@@ -403,6 +404,7 @@ elif st.session_state.step == 3:
                 target_date=st.session_state.get("target_date"),
                 interval=st.session_state.get("frequency"),
                 replace_incomplete=st.session_state.get("replace_incomplete_assets", True),
+                include_mode2=False,
             )
             raw_df = run.prices
             data_report = run.data_report
@@ -413,6 +415,21 @@ elif st.session_state.step == 3:
             k_target = run.k_target
             b_percent = run.b_percent
             st.session_state.data_report = data_report
+            st.session_state.last_prediction_context = {
+                "run_id": uuid4().hex,
+                "prices": raw_df.copy(),
+                "data_report": data_report,
+                "model_output": results,
+                "asset_count": N,
+                "k_prior": K_prior,
+                "k": K,
+                "k_target": k_target,
+                "b_percent": b_percent,
+                "frequency": st.session_state.get("frequency", "1d"),
+                "target_date": st.session_state.get("target_date"),
+                "data_source": st.session_state.get("data_source"),
+            }
+            st.session_state.pop("model_comparison_result", None)
 
             st.write(f"Validated matrix: {raw_df.shape[0]} periods × {raw_df.shape[1]} assets.")
 
@@ -459,7 +476,7 @@ elif st.session_state.step == 3:
                 st.write("**Replacement assets added:** " + ", ".join(report["replacements"]))
             if report.get("removed"):
                 st.write("**Assets/candidates excluded:**")
-                st.dataframe(pd.DataFrame(report["removed"]), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(report["removed"]), width="stretch", hide_index=True)
             if report.get("shortfall", 0):
                 st.warning(f"Could not fill the requested portfolio: shortfall of {report['shortfall']} asset(s). The displayed N is the actual usable count.")
 
@@ -477,19 +494,14 @@ elif st.session_state.step == 3:
 
         st.markdown("---")
 
-        # --- SECTION 3: THE BOTTOM LINE ---
-        st.subheader("3. Systemic Crash Risk")
-
-        # Convert probability to a percentage for readability
-        crash_prob_pct = results['crash_probability'] * 100
-
-
-        with st.container(border=True):
-            st.metric(
-                f"Model probability of at least {k_target} simultaneous crashes",
-                f"{crash_prob_pct:.4f}%",
-            )
-            st.caption("This is a model-based estimate for the selected inputs, not a real-world guarantee.")
+        st.subheader("Original algorithm result")
+        st.metric(
+            f"Probability of at least {k_target} barrier crossings",
+            f"{results['crash_probability'] * 100:.4f}%",
+        )
+        st.caption(
+            "This page runs the original stochastic algorithm. Open Model comparison to run it alongside selected model variants."
+        )
 
         st.markdown("---")
         st.subheader("Trajectory Visualization")
@@ -535,6 +547,6 @@ elif st.session_state.step == 3:
             showlegend=False,
             hovermode="x unified",
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
 
-    st.button("Start a new analysis", on_click=reset_wizard, use_container_width=True)
+    st.button("Start a new analysis", on_click=reset_wizard, width="stretch")
