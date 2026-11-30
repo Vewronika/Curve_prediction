@@ -10,6 +10,7 @@ from application.experiment_runner import (
     ExperimentConfig,
     run_b_experiment,
     run_k_experiment,
+    run_k_prior_experiment,
     run_k_target_experiment,
     run_portfolio_size_experiment,
 )
@@ -126,6 +127,7 @@ def _render_results(experiment):
         "Vary portfolio size N": ("Requested N", "Portfolio size N"),
         "Vary systemic threshold k_target": ("k_target", "Systemic threshold k_target"),
         "Vary active window K": ("K", "Active window K"),
+        "Vary prior window K_prior": ("K_prior", "Prior reference window K_prior"),
         "Vary barrier B": ("B (%)", "Barrier B (%)"),
     }
     x_column, x_label = axis_config.get(
@@ -140,15 +142,13 @@ def _render_results(experiment):
             continue
         plot_rows.append(
             {
-                x_column: getattr(run.config, x_column.lower())
-                if x_column == "k_target"
-                else run.config.b_percent
-                if x_column == "B (%)"
-                else (
-                    run.config.k
-                    if x_column == "K"
-                    else _requested_size(run.config)
-                ),
+                x_column: {
+                    "Requested N": _requested_size(run.config),
+                    "k_target": run.config.k_target,
+                    "K": run.config.k,
+                    "K_prior": run.config.k_prior,
+                    "B (%)": run.config.b_percent,
+                }[x_column],
                 "Crash probability (%)": float(probability) * 100,
                 "Usable N": run.prediction.asset_count,
                 "k_target": run.config.k_target,
@@ -185,6 +185,8 @@ def _render_results(experiment):
             title = f"Details for k_target = {run.config.k_target} (N = {requested_n})"
         elif experiment_type == "Vary active window K":
             title = f"Details for K = {run.config.k} (N = {requested_n})"
+        elif experiment_type == "Vary prior window K_prior":
+            title = f"Details for K_prior = {run.config.k_prior} (N = {requested_n})"
         elif experiment_type == "Vary barrier B":
             title = f"Details for B = {run.config.b_percent:g}% (N = {requested_n})"
         else:
@@ -235,6 +237,7 @@ experiment_type = st.radio(
         "Vary portfolio size N",
         "Vary systemic threshold k_target",
         "Vary active window K",
+        "Vary prior window K_prior",
         "Vary barrier B",
     ],
     horizontal=True,
@@ -243,6 +246,7 @@ experiment_type = st.radio(
         "Does the estimate change with portfolio size?",
         "Does the estimate change with the event threshold?",
         "Does the estimate change with active-window length?",
+        "Does the estimate change with prior-window length?",
         "Does the estimate change with barrier B?",
     ],
 )
@@ -259,6 +263,10 @@ experiment_guides = {
     "Vary active window K": (
         "How sensitive is the estimate to the length of the active time period?",
         "K changes while K_prior, N, k_target, and B stay fixed. First K and Last K set the smallest and largest active-window sizes tested; Increment sets the spacing. K counts time steps, so K=10 uses 11 price observations for the active window. The last value is included even when the increment does not land on it.",
+    ),
+    "Vary prior window K_prior": (
+        "How sensitive is the estimate to the length of the prior reference period?",
+        "K_prior changes while active-window K, N, k_target, and B stay fixed. K_prior counts time steps and shares one boundary price observation with the active window.",
     ),
     "Vary barrier B": (
         "How sensitive is the estimate to the algorithm's barrier threshold?",
@@ -418,6 +426,19 @@ with st.container(border=True):
             st.error("Prior window K_prior must be a whole number of at least 1 step.")
         k_prior = int(k_prior_input) if prior_window_valid else 1
         k = 1
+    elif experiment_type == "Vary prior window K_prior":
+        k_input = st.number_input(
+            "Fixed active window K (steps)",
+            value=30,
+            step=1,
+            key="k_prior_sweep_k",
+            help="This active-period length stays fixed while K_prior changes. K steps require K+1 price observations.",
+        )
+        window_inputs_valid = _is_positive_whole_number(k_input)
+        if not window_inputs_valid:
+            st.error("Fixed active window K must be a whole number of at least 1 step.")
+        k = int(k_input) if window_inputs_valid else 1
+        k_prior = 1
     else:
         separate_windows = st.toggle(
             "Set prior and active windows separately",
@@ -614,6 +635,51 @@ with st.container(border=True):
                     )
             else:
                 experiment_values = []
+    elif experiment_type == "Vary prior window K_prior":
+        fixed_n = st.slider(
+            "Fixed portfolio size N",
+            min_value=3,
+            max_value=available_assets,
+            value=available_assets,
+            key=f"k_prior_sweep_portfolio_size_{available_assets}",
+            help="This portfolio stays fixed while the prior reference window K_prior changes.",
+        )
+        if fixed_n == 3:
+            fixed_k_target = 3
+            st.info("With N = 3, k_target is fixed at 3.")
+        else:
+            fixed_k_target = st.slider(
+                "Fixed systemic-event threshold k_target",
+                min_value=3,
+                max_value=fixed_n,
+                value=min(max(3, fixed_n // 2), fixed_n),
+                key=f"k_prior_sweep_k_target_{fixed_n}",
+                help="This event threshold stays fixed while K_prior changes.",
+            )
+
+        csv_max_k_prior = (
+            len(custom_prices) - int(k) - 1
+            if custom_prices is not None
+            else None
+        )
+        if csv_max_k_prior is not None and csv_max_k_prior < 1:
+            st.warning(
+                f"This CSV supports no prior window K_prior with K={k}; upload more observations or reduce K."
+            )
+            experiment_values = []
+        elif window_inputs_valid:
+            maximum_k_prior = csv_max_k_prior if csv_max_k_prior is not None else 100
+            default_prior_end = min(30, maximum_k_prior)
+            experiment_values = _range_values(
+                "Prior reference window K_prior (steps)",
+                minimum=1,
+                maximum=maximum_k_prior,
+                key="k_prior_experiment_values",
+                default_range=(1, default_prior_end),
+                default_step=1,
+            )
+        else:
+            experiment_values = []
     elif experiment_type == "Vary barrier B":
         fixed_n = st.slider(
             "Fixed portfolio size N",
@@ -646,12 +712,15 @@ with st.container(border=True):
     else:
         experiment_values = []
 
-    max_selected_k = (
+    max_selected_window = (
         max(experiment_values, default=1)
-        if experiment_type == "Vary active window K"
+        if experiment_type in ("Vary active window K", "Vary prior window K_prior")
         else int(k)
     )
-    required_observations = int(k_prior) + max_selected_k + 1
+    if experiment_type == "Vary prior window K_prior":
+        required_observations = int(k) + max_selected_window + 1
+    else:
+        required_observations = int(k_prior) + max_selected_window + 1
     if window_inputs_valid and experiment_values:
         st.info(f"Each run needs at least **{required_observations:,} complete observations**.")
     else:
@@ -698,6 +767,12 @@ if (
             f"K_prior = {k_prior}, B = {fixed_b_percent}%."
         )
         st.caption("K changes to the values entered above.")
+    elif experiment_type == "Vary prior window K_prior":
+        st.caption(
+            f"Fixed for every run: N = {fixed_n}, k_target = {fixed_k_target}, "
+            f"K = {k}, B = {fixed_b_percent}%."
+        )
+        st.caption("K_prior changes to the values selected above.")
     else:
         st.caption(
             f"Fixed for every run: N = {fixed_n}, k_target = {fixed_k_target}, "
@@ -752,13 +827,18 @@ if st.button(
         if experiment_type in [
             "Vary systemic threshold k_target",
             "Vary active window K",
+            "Vary prior window K_prior",
             "Vary barrier B",
         ]
         else None
     )
     config = ExperimentConfig(
         data_mode=data_mode,
-        k_prior=int(k_prior),
+        k_prior=int(
+            experiment_values[0]
+            if experiment_type == "Vary prior window K_prior"
+            else k_prior
+        ),
         k=int(experiment_values[0] if experiment_type == "Vary active window K" else k),
         k_target=int(fixed_k_target or 3),
         b_percent=float(
@@ -793,6 +873,8 @@ if st.button(
                 experiment = run_k_target_experiment(config, experiment_values)
             elif experiment_type == "Vary active window K":
                 experiment = run_k_experiment(config, experiment_values)
+            elif experiment_type == "Vary prior window K_prior":
+                experiment = run_k_prior_experiment(config, experiment_values)
             else:
                 experiment = run_b_experiment(config, experiment_values)
             st.session_state[RESULT_STATE_KEY] = experiment

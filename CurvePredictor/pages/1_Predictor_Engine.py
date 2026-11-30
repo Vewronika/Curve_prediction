@@ -4,6 +4,7 @@ import math
 from uuid import uuid4
 from data_acess import provider
 import plotly.express as px
+import plotly.graph_objects as go
 import pandas as pd
 from data_acess.provider import parse_uploaded_csv
 from data_acess.db_utils import fetch_all_dataset_names, fetch_companies_by_dataset
@@ -504,49 +505,201 @@ elif st.session_state.step == 3:
         )
 
         st.markdown("---")
-        st.subheader("Trajectory Visualization")
-
-        total_days = st.session_state.K_prior + st.session_state.K + 1
-        plot_df = raw_df.iloc[-total_days:]
-        plot_df_normalized = plot_df.div(plot_df.iloc[0], axis=1)
-
-        fig = px.line(
-            plot_df_normalized,
-            labels={"value": "Normalized Price (1.0 = Start)", "index": "Date", "variable": "Ticker"},
-            title="Asset Trajectories (Prior Drift vs. Active Window)"
-        )
-        fig.update_traces(line=dict(color="rgba(150, 150, 150, 0.15)", width=1))
-
-        portfolio_avg = plot_df_normalized.mean(axis=1)
-        fig.add_scatter(
-            x=portfolio_avg.index,
-            y=portfolio_avg,
-            mode='lines',
-            name='Portfolio Average',
-            line=dict(color='#00d4ff', width=4)
+        st.subheader("Input data diagnostics")
+        st.caption(
+            "These descriptive charts show the price and return data supplied to this run. "
+            "They do not validate the model's assumptions or measure predictive accuracy."
         )
 
-        split_date = plot_df_normalized.index[st.session_state.K_prior]
-        fig.add_vline(
-            x=split_date,
-            line_dash="dash",
-            line_color="red"
+        total_steps = K_prior + K + 1
+        analysis_prices = raw_df.iloc[-total_steps:]
+        normalized_prices = analysis_prices.div(analysis_prices.iloc[0], axis=1)
+        step_returns = analysis_prices.pct_change().iloc[1:]
+        prior_returns = step_returns.iloc[:K_prior]
+        active_returns = step_returns.iloc[K_prior:]
+        return_percent = step_returns * 100
+        prior_return_percent = prior_returns * 100
+        active_return_percent = active_returns * 100
+
+        price_tab, return_tab, distribution_tab, correlation_tab, windows_tab = st.tabs(
+            [
+                "Normalized prices",
+                "Asset returns",
+                "Return distribution",
+                "Return correlations",
+                "Prior vs active",
+            ]
         )
-        fig.add_annotation(
-            x=split_date,
-            y=1.05,
-            yref="paper",
-            text="Active Window Start ➔",
-            showarrow=False,
-            font=dict(color="red")
-        )
-        fig.update_layout(
-            template="plotly_white",
-            height=540,
-            margin=dict(l=24, r=24, t=64, b=28),
-            showlegend=False,
-            hovermode="x unified",
-        )
-        st.plotly_chart(fig, width="stretch")
+
+        with price_tab:
+            price_figure = px.line(
+                normalized_prices,
+                labels={
+                    "value": "Normalized price (start = 1.0)",
+                    "index": "Date",
+                    "variable": "Asset",
+                },
+                title="Individual asset price paths",
+            )
+            price_figure.update_traces(
+                line=dict(color="rgba(120, 130, 145, 0.2)", width=1)
+            )
+            portfolio_average = normalized_prices.mean(axis=1)
+            price_figure.add_scatter(
+                x=portfolio_average.index,
+                y=portfolio_average,
+                mode="lines",
+                name="Equal-weight portfolio average",
+                line=dict(color="#00a6c7", width=3),
+            )
+            split_date = normalized_prices.index[K_prior]
+            price_figure.add_vline(x=split_date, line_dash="dash", line_color="#e45756")
+            price_figure.add_annotation(
+                x=split_date,
+                y=1.04,
+                yref="paper",
+                text="Active window starts",
+                showarrow=False,
+                font=dict(color="#b63b3b"),
+            )
+            price_figure.update_layout(
+                template="plotly_white",
+                height=520,
+                margin=dict(l=24, r=24, t=64, b=28),
+                showlegend=False,
+                hovermode="x unified",
+            )
+            st.caption("Each asset starts at 1.0 so their relative price paths can be compared.")
+            st.plotly_chart(price_figure, width="stretch")
+
+        with return_tab:
+            return_figure = px.line(
+                return_percent,
+                labels={"value": "Return per time step (%)", "index": "Date", "variable": "Asset"},
+                title="Individual asset returns",
+            )
+            return_figure.update_traces(
+                line=dict(color="rgba(120, 130, 145, 0.2)", width=1)
+            )
+            average_return = return_percent.mean(axis=1)
+            return_figure.add_scatter(
+                x=average_return.index,
+                y=average_return,
+                mode="lines",
+                name="Equal-weight average return",
+                line=dict(color="#00a6c7", width=3),
+            )
+            return_figure.add_hline(y=0, line_color="#667085", line_width=1)
+            return_figure.add_vline(
+                x=return_percent.index[K_prior],
+                line_dash="dash",
+                line_color="#e45756",
+            )
+            return_figure.update_layout(
+                template="plotly_white",
+                height=520,
+                margin=dict(l=24, r=24, t=64, b=28),
+                showlegend=False,
+                hovermode="x unified",
+            )
+            st.caption("Returns are simple percentage changes between adjacent prices at the selected interval.")
+            st.plotly_chart(return_figure, width="stretch")
+
+        with distribution_tab:
+            pooled_returns = pd.DataFrame(
+                {"Return per time step (%)": return_percent.to_numpy().ravel()}
+            )
+            distribution_figure = px.histogram(
+                pooled_returns,
+                x="Return per time step (%)",
+                nbins=50,
+                histnorm="probability density",
+                title="Pooled distribution of asset returns",
+            )
+            distribution_figure.update_layout(
+                template="plotly_white",
+                height=480,
+                xaxis_title="Return per time step (%)",
+                yaxis_title="Density",
+                margin=dict(l=24, r=24, t=64, b=28),
+            )
+            st.caption("This combines the selected assets' returns over both model windows.")
+            st.plotly_chart(distribution_figure, width="stretch")
+
+        with correlation_tab:
+            return_correlation = step_returns.corr()
+            correlation_figure = go.Figure(
+                go.Heatmap(
+                    z=return_correlation.to_numpy(),
+                    x=return_correlation.columns.astype(str),
+                    y=return_correlation.index.astype(str),
+                    zmin=-1,
+                    zmax=1,
+                    zmid=0,
+                    colorscale="RdBu",
+                    colorbar={"title": "Correlation"},
+                )
+            )
+            correlation_figure.update_layout(
+                title="Asset return correlations across both windows",
+                template="plotly_white",
+                height=max(520, min(1000, 18 * N + 180)),
+                xaxis_title="Asset",
+                yaxis_title="Asset",
+                margin=dict(l=24, r=24, t=64, b=28),
+            )
+            st.caption(
+                "This is a descriptive sample correlation of returns, not evidence that the model's assumptions hold. "
+                "Hover over or zoom into the heatmap for asset labels."
+            )
+            st.plotly_chart(correlation_figure, width="stretch")
+
+        with windows_tab:
+            prior_mean_returns = prior_return_percent.mean(axis=0)
+            active_mean_returns = active_return_percent.mean(axis=0)
+            window_comparison = pd.DataFrame(
+                {
+                    "Asset": prior_mean_returns.index.astype(str),
+                    "Prior mean return per step (%)": prior_mean_returns.to_numpy(),
+                    "Active mean return per step (%)": active_mean_returns.to_numpy(),
+                    "Prior volatility per step (%)": prior_return_percent.std(axis=0, ddof=0).to_numpy(),
+                    "Active volatility per step (%)": active_return_percent.std(axis=0, ddof=0).to_numpy(),
+                }
+            )
+            comparison_figure = px.scatter(
+                window_comparison,
+                x="Prior mean return per step (%)",
+                y="Active mean return per step (%)",
+                hover_name="Asset",
+                title="Per-asset mean return: prior vs active window",
+            )
+            diagonal_min = min(
+                window_comparison["Prior mean return per step (%)"].min(),
+                window_comparison["Active mean return per step (%)"].min(),
+            )
+            diagonal_max = max(
+                window_comparison["Prior mean return per step (%)"].max(),
+                window_comparison["Active mean return per step (%)"].max(),
+            )
+            comparison_figure.add_trace(
+                go.Scatter(
+                    x=[diagonal_min, diagonal_max],
+                    y=[diagonal_min, diagonal_max],
+                    mode="lines",
+                    name="Same mean return",
+                    line=dict(color="#667085", dash="dash"),
+                )
+            )
+            comparison_figure.update_layout(
+                template="plotly_white",
+                height=480,
+                margin=dict(l=24, r=24, t=64, b=28),
+            )
+            st.caption(
+                "Each point is one asset. Values above or below the dashed line had higher or lower mean returns in the active window. "
+                "Volatility columns use the population standard deviation of each window's per-step returns."
+            )
+            st.plotly_chart(comparison_figure, width="stretch")
+            st.dataframe(window_comparison, width="stretch", hide_index=True)
 
     st.button("Start a new analysis", on_click=reset_wizard, width="stretch")
