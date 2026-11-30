@@ -10,12 +10,13 @@ import streamlit as st
 
 from data_acess import provider
 from econometrics.risk import EconometricRiskResult, analyze_econometric_risk
+from ui import DIVERGING, page_header
 
 
-st.set_page_config(page_title="Econometric risk", page_icon="📉", layout="wide")
-st.title("Econometric risk analysis")
-st.caption(
-    "Review conditional stock volatility, changing correlations, and historical portfolio losses."
+page_header(
+    "Econometric risk analysis",
+    "Review conditional stock volatility, changing correlations, and historical portfolio losses.",
+    eyebrow="Risk · GARCH · DCC · VaR / ES",
 )
 
 context = st.session_state.get("last_prediction_context")
@@ -174,7 +175,7 @@ if saved is not None:
                 y=heatmap_tickers,
                 zmin=-1,
                 zmax=1,
-                colorscale="RdBu",
+                colorscale=DIVERGING,
                 colorbar={"title": "Correlation"},
             )
         )
@@ -183,7 +184,7 @@ if saved is not None:
             height=680,
             margin=dict(l=24, r=24, t=64, b=28),
         )
-        st.plotly_chart(figure, width="stretch")
+        st.plotly_chart(figure, width="stretch", theme=None)
 
         st.subheader(f"Historical equal-weight portfolio VaR / ES · {context['k']}-observation horizon")
         tail_columns = st.columns(4)

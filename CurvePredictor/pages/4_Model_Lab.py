@@ -4,17 +4,21 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 from config import ML_MODEL_PATHS
 from data_acess.db_utils import fetch_all_dataset_names
 from machine_learning.baseline import load_model_artifact
 from train_ml import run_training
+from ui import ACCENT, MUTED_BAR, page_header
 
 
-st.set_page_config(page_title="Model lab", page_icon="🧪", layout="wide")
-st.title("Model lab")
-st.caption("Inspect saved ML models or train a new classifier.")
+page_header(
+    "Model lab",
+    "Inspect saved ML models or train a new classifier.",
+    eyebrow="Models · Train & inspect",
+)
 
 model_labels = {
     "Dummy prior": "dummy_prior",
@@ -168,6 +172,25 @@ else:
 metrics = st.session_state.get("model_lab_metrics")
 if metrics is not None:
     st.subheader("Latest chronological holdout evaluation")
+    if {"model", "brier_score", "log_loss"}.issubset(metrics.columns):
+        metric_columns = st.columns(2)
+        for metric_column, (field, label) in zip(
+            metric_columns, [("brier_score", "Brier score"), ("log_loss", "Log loss")]
+        ):
+            best_value = metrics[field].min()
+            bar_colors = [ACCENT if value == best_value else MUTED_BAR for value in metrics[field]]
+            metric_figure = go.Figure(
+                go.Bar(
+                    x=metrics["model"],
+                    y=metrics[field],
+                    marker_color=bar_colors,
+                    texttemplate="%{y:.4f}",
+                    textposition="outside",
+                    cliponaxis=False,
+                )
+            )
+            metric_figure.update_layout(title=f"{label} (lower is better)", height=340, showlegend=False)
+            metric_column.plotly_chart(metric_figure, width="stretch", theme=None)
     st.dataframe(metrics, width="stretch", hide_index=True)
     split_summary = st.session_state.get("model_lab_summary", {})
     st.caption(

@@ -16,9 +16,8 @@ from application.experiment_runner import (
 )
 from data_acess.db_utils import fetch_all_dataset_names, fetch_companies_by_dataset
 from data_acess.provider import parse_uploaded_csv
+from ui import ACCENT, page_header
 
-
-st.set_page_config(page_title="Experiments", page_icon="🧪", layout="wide")
 
 RESULT_STATE_KEY = "experiment_result"
 DEFAULT_UNIVERSE_RANGE = 50
@@ -120,7 +119,7 @@ def _render_results(experiment):
             }
         )
 
-    st.dataframe(pd.DataFrame(table_rows), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame(table_rows), width="stretch", hide_index=True)
 
     experiment_type = st.session_state.get("experiment_result_type", "Vary portfolio size N")
     axis_config = {
@@ -168,14 +167,17 @@ def _render_results(experiment):
             hover_data=["Usable N", "k_target", "K", "K_prior"],
             title=f"Model result by {x_label}",
         )
+        figure.update_traces(
+            line=dict(color=ACCENT, width=3),
+            marker=dict(size=9, color=ACCENT, line=dict(width=2, color="#101820")),
+        )
         figure.update_layout(
-            template="plotly_white",
             height=430,
             xaxis_title=x_label,
             yaxis_title="Model crash probability (%)",
             margin=dict(l=24, r=24, t=60, b=32),
         )
-        st.plotly_chart(figure, use_container_width=True)
+        st.plotly_chart(figure, width="stretch", theme=None)
     else:
         st.info("There are no successful runs with a probability result to plot.")
 
@@ -216,7 +218,7 @@ def _render_results(experiment):
                 st.write("**Excluded assets:**")
                 st.dataframe(
                     pd.DataFrame(report["removed"]),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
             if report.get("shortfall", 0):
@@ -226,9 +228,10 @@ def _render_results(experiment):
             st.write(", ".join(map(str, prediction.prices.columns)))
 
 
-st.title("Experiments")
-st.caption(
-    "These are one-factor-at-a-time sensitivity experiments: the model is rerun with selected parameter values, and its estimated crash probabilities are compared. They do not train a machine-learning model."
+page_header(
+    "Experiments",
+    "These are one-factor-at-a-time sensitivity experiments: the model is rerun with selected parameter values, and its estimated crash probabilities are compared. They do not train a machine-learning model.",
+    eyebrow="Analysis · Sensitivity",
 )
 
 experiment_type = st.radio(
@@ -326,7 +329,7 @@ with st.container(border=True):
                     f"Loaded {available_assets} assets and {len(custom_prices)} observations."
                 )
                 with st.expander("Preview uploaded prices"):
-                    st.dataframe(custom_prices.head(), use_container_width=True)
+                    st.dataframe(custom_prices.head(), width="stretch")
             except ValueError as exc:
                 st.error(f"Invalid CSV: {exc}")
     else:
@@ -819,7 +822,7 @@ if st.session_state.get(signature_state_key) != configuration_signature:
 if st.button(
     "Run experiment",
     type="primary",
-    use_container_width=True,
+    width="stretch",
     disabled=not can_run,
 ):
     config_n = (

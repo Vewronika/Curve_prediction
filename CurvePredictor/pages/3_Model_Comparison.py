@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 from application.model_comparison import (
@@ -13,12 +14,13 @@ from application.model_comparison import (
     MLP_MODEL,
     compare_models,
 )
+from ui import ACCENT, MUTED_BAR, page_header
 
 
-st.set_page_config(page_title="Model comparison", page_icon="⚖️", layout="wide")
-st.title("Model comparison")
-st.caption(
-    "Rerun the original algorithm alongside selected alternatives on the same saved input."
+page_header(
+    "Model comparison",
+    "Rerun the original algorithm alongside selected alternatives on the same saved input.",
+    eyebrow="Models · Benchmark",
 )
 
 context = st.session_state.get("last_prediction_context")
@@ -99,6 +101,32 @@ if comparison is not None:
         st.info("Your model selection has changed. Run comparison again to apply it.")
     else:
         st.subheader("Results")
+        chart_data = pd.DataFrame(comparison["rows"])
+        chart_data["Probability"] = pd.to_numeric(chart_data["Probability"], errors="coerce")
+        chart_data = chart_data.dropna(subset=["Probability"])
+        if not chart_data.empty:
+            bar_colors = [
+                ACCENT if name == "Original algorithm" else MUTED_BAR
+                for name in chart_data["Model"]
+            ]
+            comparison_figure = go.Figure(
+                go.Bar(
+                    x=chart_data["Model"],
+                    y=chart_data["Probability"] * 100,
+                    marker_color=bar_colors,
+                    texttemplate="%{y:.3f}%",
+                    textposition="outside",
+                    cliponaxis=False,
+                    hovertemplate="%{x}<br>%{y:.4f}%<extra></extra>",
+                )
+            )
+            comparison_figure.update_layout(
+                title="Estimated crash probability by model",
+                yaxis_title="Crash probability (%)",
+                height=400,
+                showlegend=False,
+            )
+            st.plotly_chart(comparison_figure, width="stretch", theme=None)
         table = pd.DataFrame(comparison["rows"])
         table["Probability"] = table["Probability"].map(
             lambda value: f"{value * 100:.4f}%" if pd.notna(value) else "—"
