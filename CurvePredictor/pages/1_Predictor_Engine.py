@@ -1,13 +1,26 @@
 import streamlit as st
 import datetime
+import math
+from uuid import uuid4
 from data_acess import provider
 import plotly.express as px
+import plotly.graph_objects as go
 import pandas as pd
 from data_acess.provider import parse_uploaded_csv
 from data_acess.db_utils import fetch_all_dataset_names, fetch_companies_by_dataset
 from application.pipeline import InsufficientObservationsError, run_prediction
+from ui import ACCENT, DIVERGING, MUTED, MUTED_LINE, RISK, page_header, stepper
 
-st.set_page_config(page_title="Predictor Engine", page_icon="📊", layout="wide")
+
+def is_positive_whole_number(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 1
+        and float(value).is_integer()
+    )
+
 
 if "step" not in st.session_state:
     st.session_state.step = 1
@@ -27,21 +40,21 @@ def prev_step():
     st.session_state.step -= 1
 
 
+def edit_settings():
+    st.session_state.step = 2
+
+
 def reset_wizard():
     st.session_state.step = 1
 
 step_labels = ["Choose data", "Configure model", "Review results"]
 current_step = st.session_state.step
-st.title("Predictor engine")
-st.caption("Run a single systemic-risk analysis using historical asset prices.")
-
-with st.container(border=True):
-    step_cols = st.columns(3)
-    for index, label in enumerate(step_labels, start=1):
-        marker = "✓" if index < current_step else f"{index:02d}"
-        label_text = f"**{marker} · {label}**" if index == current_step else f"{marker} · {label}"
-        step_cols[index - 1].markdown(label_text)
-    st.progress(current_step / 3.0, text=f"Step {current_step} of 3 · {step_labels[current_step - 1]}")
+page_header(
+    "Predictor engine",
+    "Run a single systemic-risk analysis using historical asset prices.",
+    eyebrow="Analysis · Single run",
+)
+stepper(step_labels, current_step)
 
 # ==========================================
 # STEP 1: DATASET & ASSET SELECTION
@@ -102,7 +115,7 @@ if st.session_state.step == 1:
                 elif "ui_company_selection" not in st.session_state:
                     st.session_state["ui_company_selection"] = ui_labels.copy()
 
-                with st.popover("Choose companies", use_container_width=True):
+                with st.popover("Choose companies", width="stretch"):
                     st.write("Select the companies to include. Changing the range above resets the selection to all companies in that range. Incomplete assets may be excluded and replaced from this same universe.")
                     selected_labels = st.multiselect(
                         "Review and Filter Companies",
@@ -147,7 +160,7 @@ if st.session_state.step == 1:
                 )
 
                 with st.expander("Preview uploaded data", expanded=True):
-                    st.dataframe(custom_df.head(), use_container_width=True)
+                    st.dataframe(custom_df.head(), width="stretch")
 
             except ValueError as exc:
                 st.session_state.pop("custom_df", None)
@@ -165,7 +178,7 @@ if st.session_state.step == 1:
         block_next_step = True
         st.warning("Please upload a CSV file to continue.")
 
-    st.button("Continue to model settings →", on_click=next_step, type="primary", disabled=block_next_step, use_container_width=True)
+    st.button("Continue to model settings →", on_click=next_step, type="primary", disabled=block_next_step, width="stretch")
 
 # ==========================================
 # STEP 2: TIMEFRAME & MATH CONFIGURATION
@@ -173,42 +186,92 @@ if st.session_state.step == 1:
 elif st.session_state.step == 2:
     st.header("Configure the analysis")
     st.write("Choose the target period and observation windows used by the model.")
+    market_date_valid = True
+
+    with st.expander("Parameter guide"):
+        st.markdown(
+            "- **N** is the number of assets selected for this run.\n"
+            "- **k_target** is the number of assets that must default together for the model's systemic event.\n"
+            "- **K** is the number of time steps in the active window; K steps use K+1 price observations.\n"
+            "- **K_prior** is the number of time steps in the prior reference window; the windows share one boundary price observation.\n"
+            "- **B** is the algorithm barrier threshold, entered as a percentage."
+        )
+        st.caption("Uppercase K values count time steps; lowercase k_target counts assets.")
 
     with st.container(border=True):
         st.subheader("Market data")
         col1, col2 = st.columns(2)
         with col1:
-            st.date_input(
+            target_date = st.date_input(
                 "Target date",
                 value=datetime.date.today(),
                 key="target_date",
-                help="The engine counts backward from this date to fetch historical data."
+                help="The engine counts backward from this date to fetch historical data. Future dates are not valid for historical market data."
             )
+            if (
+                st.session_state.data_source == "Live Market Data (yfinance)"
+                and target_date > datetime.date.today()
+            ):
+                market_date_valid = False
+                st.error("Target date cannot be in the future for historical market data.")
         with col2:
             st.selectbox(
                 "Sampling interval",
                 options=["1d", "1h", "1wk"],
                 format_func=lambda x: {"1d": "Daily", "1h": "Hourly", "1wk": "Weekly"}[x],
-                key="frequency"
+                key="frequency",
+                help="K and K_prior count time steps at this sampling interval. For example, K=10 means 10 hourly steps and uses 11 hourly price observations in the active window.",
             )
 
     with st.container(border=True):
         st.subheader("Observation windows")
-        st.number_input("Prediction horizon (steps)", min_value=1, value=30, key="future_k")
-
-        advanced_mode = st.toggle("Set prior and active windows separately")
+        advanced_mode = st.toggle(
+            "Set prior and active windows separately",
+            key="advanced_mode",
+        )
+        windows_valid = True
 
         if not advanced_mode:
-            st.caption("Prior and active windows both use the prediction horizon.")
-            st.session_state.K = st.session_state.future_k
-            st.session_state.K_prior = st.session_state.future_k
+            future_k = st.number_input(
+                "Window length K = K_prior (steps)",
+                value=30,
+                step=1,
+                key="future_k",
+                help="With separate windows turned off, the prior reference and active windows use this same number of time steps.",
+            )
+            windows_valid = is_positive_whole_number(future_k)
+            if not windows_valid:
+                st.error("Prediction horizon must be a whole number of at least 1 step.")
+            else:
+                st.session_state.K = int(future_k)
+                st.session_state.K_prior = int(future_k)
+            st.caption("The prior reference window and active window both use this same length.")
         else:
-            st.warning("For a balanced setup, use similar lengths for the prior and active windows.")
+            st.warning("The model compares a prior reference window with an active window. Use similar lengths unless your experiment specifically studies different window sizes.")
             c1, c2 = st.columns(2)
             with c1:
-                st.number_input("Active window (K)", min_value=1, value=st.session_state.future_k, key="K")
+                k_value = st.number_input(
+                    "Active window K (steps)",
+                    value=30,
+                    step=1,
+                    key="K",
+                    help="Number of time steps in the active period. K steps require K+1 price observations.",
+                )
             with c2:
-                st.number_input("Prior window (K_prior)", min_value=1, value=st.session_state.future_k, key="K_prior")
+                k_prior_value = st.number_input(
+                    "Prior reference window K_prior (steps)",
+                    value=30,
+                    step=1,
+                    key="K_prior",
+                    help="Number of time steps in the prior reference period. It shares one boundary price observation with the active window.",
+                )
+            k_valid = is_positive_whole_number(k_value)
+            k_prior_valid = is_positive_whole_number(k_prior_value)
+            windows_valid = k_valid and k_prior_valid
+            if not k_valid:
+                st.error("Active window K must be a whole number of at least 1 step.")
+            if not k_prior_valid:
+                st.error("Prior window K_prior must be a whole number of at least 1 step.")
 
     with st.container(border=True):
         st.subheader("Systemic event threshold")
@@ -219,7 +282,7 @@ elif st.session_state.step == 2:
             # Do not construct a slider with an invalid range for N < 3.
             st.session_state.pop("k_target", None)
             st.warning(
-                f"Currently selected: {num_companies} companies. Return to Step 1 and select at least 3 companies before running the physics engine."
+                f"Currently selected: {num_companies} companies. Return to Step 1 and select at least 3 companies before running the analysis."
             )
         elif num_companies == 3:
             # Streamlit sliders require min_value < max_value.
@@ -231,11 +294,11 @@ elif st.session_state.step == 2:
                 st.session_state["k_target"] = min(max(3, num_companies // 2), num_companies)
 
             st.slider(
-                f"How many companies out of {num_companies} must default to trigger a 'Systemic Crash' (k)?",
+                f"How many companies out of {num_companies} must default to trigger the model's systemic event (k_target)?",
                 min_value=3,
                 max_value=num_companies,
                 key="k_target",
-                help="Defines the threshold k used by the mathematical model; this is a modeling choice, not a validated real-world crash label."
+                help="This is a count of assets, not a time-window length. It defines the model's event threshold; it is not a validated real-world crash label."
             )
 
         if num_companies >= 3:
@@ -243,8 +306,45 @@ elif st.session_state.step == 2:
                 f"**Model definition:** The threshold is k={st.session_state.k_target} out of the currently selected N={num_companies} assets. This is the model's systemic-event definition, not evidence that these companies will literally default at the same time."
             )
 
-    total_needed = st.session_state.K_prior + st.session_state.K + 1
-    st.info(f"**Data requirement:** This run needs **{total_needed:,} complete observations** at the selected interval.")
+    with st.container(border=True):
+        st.subheader("Barrier threshold B")
+        b_percent = st.number_input(
+            "Barrier threshold B (%)",
+            value=-10,
+            step=1,
+            key="b_percent",
+            help="Enter one percentage from -100% to 0%. The value is divided by 100 before it reaches the algorithm.",
+        )
+        b_is_valid = (
+            isinstance(b_percent, (int, float))
+            and not isinstance(b_percent, bool)
+            and math.isfinite(b_percent)
+            and -100 <= b_percent <= 0
+        )
+        if b_is_valid:
+            st.caption(f"Value passed to the algorithm: B = {b_percent / 100:g}")
+        else:
+            st.error("B must be between -100% and 0%. Correct this value before running the analysis.")
+
+    csv_history_valid = True
+    if windows_valid:
+        total_needed = int(st.session_state.K_prior) + int(st.session_state.K) + 1
+        st.info(f"**Data requirement:** This run needs **{total_needed:,} complete observations** at the selected interval.")
+        custom_prices = st.session_state.get("custom_df")
+        if (
+            st.session_state.data_source == "Upload Custom CSV"
+            and custom_prices is not None
+            and len(custom_prices.dropna(axis=0, how="any")) < total_needed
+        ):
+            csv_history_valid = False
+            available_observations = len(custom_prices.dropna(axis=0, how="any"))
+            st.error(
+                f"This CSV has {available_observations} complete observations, but the selected windows need {total_needed}. "
+                "Reduce the windows or upload more data."
+            )
+    else:
+        csv_history_valid = False
+        st.info("Correct the observation windows to see the data requirement.")
 
     nav1, nav2 = st.columns([1, 3], vertical_alignment="bottom")
 
@@ -256,8 +356,14 @@ elif st.session_state.step == 2:
             "Run analysis →",
             on_click=next_step,
             type="primary",
-            disabled=num_companies < 3,
-            use_container_width=True,
+            disabled=(
+                num_companies < 3
+                or not b_is_valid
+                or not windows_valid
+                or not csv_history_valid
+                or not market_date_valid
+            ),
+            width="stretch",
         )
 
 # ==========================================
@@ -266,6 +372,11 @@ elif st.session_state.step == 2:
 elif st.session_state.step == 3:
     st.header("Analysis results")
     st.write("Review the model output and the data used for this run.")
+    st.button(
+        "← Adjust settings",
+        on_click=edit_settings,
+        help="Return to model settings while keeping your selected data and current values.",
+    )
 
     simulation_success = False
 
@@ -282,12 +393,14 @@ elif st.session_state.step == 3:
                 k_prior=st.session_state.K_prior,
                 k=st.session_state.K,
                 k_target=st.session_state.get("k_target"),
+                b_percent=st.session_state.get("b_percent", -10),
                 custom_prices=st.session_state.get("custom_df"),
                 all_tickers=st.session_state.get("all_dataset_tickers"),
                 selected_tickers=st.session_state.get("tickers"),
                 target_date=st.session_state.get("target_date"),
                 interval=st.session_state.get("frequency"),
                 replace_incomplete=st.session_state.get("replace_incomplete_assets", True),
+                include_mode2=False,
             )
             raw_df = run.prices
             data_report = run.data_report
@@ -296,7 +409,23 @@ elif st.session_state.step == 3:
             K = run.k
             K_prior = run.k_prior
             k_target = run.k_target
+            b_percent = run.b_percent
             st.session_state.data_report = data_report
+            st.session_state.last_prediction_context = {
+                "run_id": uuid4().hex,
+                "prices": raw_df.copy(),
+                "data_report": data_report,
+                "model_output": results,
+                "asset_count": N,
+                "k_prior": K_prior,
+                "k": K,
+                "k_target": k_target,
+                "b_percent": b_percent,
+                "frequency": st.session_state.get("frequency", "1d"),
+                "target_date": st.session_state.get("target_date"),
+                "data_source": st.session_state.get("data_source"),
+            }
+            st.session_state.pop("model_comparison_result", None)
 
             st.write(f"Validated matrix: {raw_df.shape[0]} periods × {raw_df.shape[1]} assets.")
 
@@ -321,17 +450,18 @@ elif st.session_state.step == 3:
 
         # --- SECTION 1: DATA INPUT SUMMARY ---
         st.subheader("1. Configuration Summary")
-        st.caption("The parameters used for this mathematical simulation.")
+        st.caption("The parameters used for this model run.")
 
-        sum_col1, sum_col2, sum_col3 = st.columns(3)
-        sum_col1.metric("Anchor Date", str(st.session_state.target_date))
-        sum_col2.metric("Portfolio Size (N)", f"{N} Assets")
-        sum_col3.metric("Crash Threshold (k)", f"{k_target} Assets")
+        sum_col1, sum_col2, sum_col3, sum_col4 = st.columns(4)
+        sum_col1.metric("Portfolio Size (N)", f"{N} Assets")
+        sum_col2.metric("Crash Threshold (k)", f"{k_target} Assets")
+        sum_col3.metric("Barrier threshold B", f"{b_percent:g}%")
+        sum_col4.metric("Anchor Date", str(st.session_state.target_date))
 
-        sum_col4, sum_col5, sum_col6 = st.columns(3)
-        sum_col4.metric("Data Frequency", st.session_state.frequency)
-        sum_col5.metric("Prior Drift Window", f"{st.session_state.K_prior} steps")
-        sum_col6.metric("Active Sim Window", f"{st.session_state.K} steps")
+        sum_col5, sum_col6, sum_col7 = st.columns(3)
+        sum_col5.metric("Data Frequency", st.session_state.frequency)
+        sum_col6.metric("Prior Drift Window", f"{st.session_state.K_prior} steps")
+        sum_col7.metric("Active Sim Window", f"{st.session_state.K} steps")
 
         report = st.session_state.get("data_report", {})
         with st.expander("Data quality and portfolio changes", expanded=bool(report.get("removed") or report.get("replacements"))):
@@ -341,7 +471,7 @@ elif st.session_state.step == 3:
                 st.write("**Replacement assets added:** " + ", ".join(report["replacements"]))
             if report.get("removed"):
                 st.write("**Assets/candidates excluded:**")
-                st.dataframe(pd.DataFrame(report["removed"]), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(report["removed"]), width="stretch", hide_index=True)
             if report.get("shortfall", 0):
                 st.warning(f"Could not fill the requested portfolio: shortfall of {report['shortfall']} asset(s). The displayed N is the actual usable count.")
 
@@ -349,7 +479,7 @@ elif st.session_state.step == 3:
 
         # --- SECTION 2: MATH OUTPUT ---
         st.subheader("2. Macro State Variables")
-        st.caption("Internal metrics calculated by the stochastic physics engine.")
+        st.caption("Summary measures calculated from the selected asset returns.")
 
         math_col1, math_col2, math_col3 = st.columns(3)
         math_col1.metric("Target Fraction (q)", f"{results['q']:.4f}", help="k / N")
@@ -359,64 +489,207 @@ elif st.session_state.step == 3:
 
         st.markdown("---")
 
-        # --- SECTION 3: THE BOTTOM LINE ---
-        st.subheader("3. Systemic Crash Risk")
-
-        # Convert probability to a percentage for readability
-        crash_prob_pct = results['crash_probability'] * 100
-
-
-        with st.container(border=True):
+        st.subheader("Original algorithm result")
+        with st.container(key="result_hero"):
             st.metric(
-                f"Model probability of at least {k_target} simultaneous crashes",
-                f"{crash_prob_pct:.4f}%",
+                f"Probability of at least {k_target} barrier crossings",
+                f"{results['crash_probability'] * 100:.4f}%",
             )
-            st.caption("This is a model-based estimate for the selected inputs, not a real-world guarantee.")
+        st.caption(
+            "This page runs the original stochastic algorithm. Open Model comparison to run it alongside selected model variants."
+        )
 
         st.markdown("---")
-        st.subheader("Trajectory Visualization")
-
-        total_days = st.session_state.K_prior + st.session_state.K + 1
-        plot_df = raw_df.iloc[-total_days:]
-        plot_df_normalized = plot_df.div(plot_df.iloc[0], axis=1)
-
-        fig = px.line(
-            plot_df_normalized,
-            labels={"value": "Normalized Price (1.0 = Start)", "index": "Date", "variable": "Ticker"},
-            title="Asset Trajectories (Prior Drift vs. Active Window)"
-        )
-        fig.update_traces(line=dict(color="rgba(150, 150, 150, 0.15)", width=1))
-
-        portfolio_avg = plot_df_normalized.mean(axis=1)
-        fig.add_scatter(
-            x=portfolio_avg.index,
-            y=portfolio_avg,
-            mode='lines',
-            name='Portfolio Average',
-            line=dict(color='#00d4ff', width=4)
+        st.subheader("Input data diagnostics")
+        st.caption(
+            "These descriptive charts show the price and return data supplied to this run. "
+            "They do not validate the model's assumptions or measure predictive accuracy."
         )
 
-        split_date = plot_df_normalized.index[st.session_state.K_prior]
-        fig.add_vline(
-            x=split_date,
-            line_dash="dash",
-            line_color="red"
-        )
-        fig.add_annotation(
-            x=split_date,
-            y=1.05,
-            yref="paper",
-            text="Active Window Start ➔",
-            showarrow=False,
-            font=dict(color="red")
-        )
-        fig.update_layout(
-            template="plotly_white",
-            height=540,
-            margin=dict(l=24, r=24, t=64, b=28),
-            showlegend=False,
-            hovermode="x unified",
-        )
-        st.plotly_chart(fig, use_container_width=True)
+        total_steps = K_prior + K + 1
+        analysis_prices = raw_df.iloc[-total_steps:]
+        normalized_prices = analysis_prices.div(analysis_prices.iloc[0], axis=1)
+        step_returns = analysis_prices.pct_change().iloc[1:]
+        prior_returns = step_returns.iloc[:K_prior]
+        active_returns = step_returns.iloc[K_prior:]
+        return_percent = step_returns * 100
+        prior_return_percent = prior_returns * 100
+        active_return_percent = active_returns * 100
 
-    st.button("Start a new analysis", on_click=reset_wizard, use_container_width=True)
+        price_tab, return_tab, distribution_tab, correlation_tab, windows_tab = st.tabs(
+            [
+                "Normalized prices",
+                "Asset returns",
+                "Return distribution",
+                "Return correlations",
+                "Prior vs active",
+            ]
+        )
+
+        with price_tab:
+            price_figure = px.line(
+                normalized_prices,
+                labels={
+                    "value": "Normalized price (start = 1.0)",
+                    "index": "Date",
+                    "variable": "Asset",
+                },
+                title="Individual asset price paths",
+            )
+            price_figure.update_traces(
+                line=dict(color=MUTED_LINE, width=1)
+            )
+            portfolio_average = normalized_prices.mean(axis=1)
+            price_figure.add_scatter(
+                x=portfolio_average.index,
+                y=portfolio_average,
+                mode="lines",
+                name="Equal-weight portfolio average",
+                line=dict(color=ACCENT, width=3),
+            )
+            split_date = normalized_prices.index[K_prior]
+            price_figure.add_vline(x=split_date, line_dash="dash", line_color=RISK)
+            price_figure.add_annotation(
+                x=split_date,
+                y=1.04,
+                yref="paper",
+                text="Active window starts",
+                showarrow=False,
+                font=dict(color=RISK),
+            )
+            price_figure.update_layout(
+                height=520,
+                margin=dict(l=24, r=24, t=64, b=28),
+                showlegend=False,
+                hovermode="x unified",
+            )
+            st.caption("Each asset starts at 1.0 so their relative price paths can be compared.")
+            st.plotly_chart(price_figure, width="stretch", theme=None)
+
+        with return_tab:
+            return_figure = px.line(
+                return_percent,
+                labels={"value": "Return per time step (%)", "index": "Date", "variable": "Asset"},
+                title="Individual asset returns",
+            )
+            return_figure.update_traces(
+                line=dict(color=MUTED_LINE, width=1)
+            )
+            average_return = return_percent.mean(axis=1)
+            return_figure.add_scatter(
+                x=average_return.index,
+                y=average_return,
+                mode="lines",
+                name="Equal-weight average return",
+                line=dict(color=ACCENT, width=3),
+            )
+            return_figure.add_hline(y=0, line_color=MUTED, line_width=1)
+            return_figure.add_vline(
+                x=return_percent.index[K_prior],
+                line_dash="dash",
+                line_color=RISK,
+            )
+            return_figure.update_layout(
+                height=520,
+                margin=dict(l=24, r=24, t=64, b=28),
+                showlegend=False,
+                hovermode="x unified",
+            )
+            st.caption("Returns are simple percentage changes between adjacent prices at the selected interval.")
+            st.plotly_chart(return_figure, width="stretch", theme=None)
+
+        with distribution_tab:
+            pooled_returns = pd.DataFrame(
+                {"Return per time step (%)": return_percent.to_numpy().ravel()}
+            )
+            distribution_figure = px.histogram(
+                pooled_returns,
+                x="Return per time step (%)",
+                nbins=50,
+                histnorm="probability density",
+                title="Pooled distribution of asset returns",
+            )
+            distribution_figure.update_layout(
+                height=480,
+                xaxis_title="Return per time step (%)",
+                yaxis_title="Density",
+                margin=dict(l=24, r=24, t=64, b=28),
+            )
+            st.caption("This combines the selected assets' returns over both model windows.")
+            st.plotly_chart(distribution_figure, width="stretch", theme=None)
+
+        with correlation_tab:
+            return_correlation = step_returns.corr()
+            correlation_figure = go.Figure(
+                go.Heatmap(
+                    z=return_correlation.to_numpy(),
+                    x=return_correlation.columns.astype(str),
+                    y=return_correlation.index.astype(str),
+                    zmin=-1,
+                    zmax=1,
+                    zmid=0,
+                    colorscale=DIVERGING,
+                    colorbar={"title": "Correlation"},
+                )
+            )
+            correlation_figure.update_layout(
+                title="Asset return correlations across both windows",
+                height=max(520, min(1000, 18 * N + 180)),
+                xaxis_title="Asset",
+                yaxis_title="Asset",
+                margin=dict(l=24, r=24, t=64, b=28),
+            )
+            st.caption(
+                "Descriptive sample correlation of returns. "
+                "Hover over or zoom into the heatmap for asset labels."
+            )
+            st.plotly_chart(correlation_figure, width="stretch", theme=None)
+
+        with windows_tab:
+            prior_mean_returns = prior_return_percent.mean(axis=0)
+            active_mean_returns = active_return_percent.mean(axis=0)
+            window_comparison = pd.DataFrame(
+                {
+                    "Asset": prior_mean_returns.index.astype(str),
+                    "Prior mean return per step (%)": prior_mean_returns.to_numpy(),
+                    "Active mean return per step (%)": active_mean_returns.to_numpy(),
+                    "Prior volatility per step (%)": prior_return_percent.std(axis=0, ddof=0).to_numpy(),
+                    "Active volatility per step (%)": active_return_percent.std(axis=0, ddof=0).to_numpy(),
+                }
+            )
+            comparison_figure = px.scatter(
+                window_comparison,
+                x="Prior mean return per step (%)",
+                y="Active mean return per step (%)",
+                hover_name="Asset",
+                title="Per-asset mean return: prior vs active window",
+            )
+            diagonal_min = min(
+                window_comparison["Prior mean return per step (%)"].min(),
+                window_comparison["Active mean return per step (%)"].min(),
+            )
+            diagonal_max = max(
+                window_comparison["Prior mean return per step (%)"].max(),
+                window_comparison["Active mean return per step (%)"].max(),
+            )
+            comparison_figure.add_trace(
+                go.Scatter(
+                    x=[diagonal_min, diagonal_max],
+                    y=[diagonal_min, diagonal_max],
+                    mode="lines",
+                    name="Same mean return",
+                    line=dict(color=MUTED, dash="dash"),
+                )
+            )
+            comparison_figure.update_layout(
+                height=480,
+                margin=dict(l=24, r=24, t=64, b=28),
+            )
+            st.caption(
+                "Each point is one asset. Values above or below the dashed line had higher or lower mean returns in the active window. "
+                "Volatility columns use the population standard deviation of each window's per-step returns."
+            )
+            st.plotly_chart(comparison_figure, width="stretch", theme=None)
+            st.dataframe(window_comparison, width="stretch", hide_index=True)
+
+    st.button("Start a new analysis", on_click=reset_wizard, width="stretch")

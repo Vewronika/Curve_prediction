@@ -1,0 +1,30 @@
+[run]
+branch = True
+source =
+    application
+    data_acess
+    econometrics
+    machine_learning
+    method
+    pages
+    ui
+omit =
+    */__pycache__/*
+    */tests/*
+    */site-packages/*
+    */.venv/*
+
+[report]
+show_missing = True
+skip_covered = False
+fail_under = 0
+exclude_lines =
+    pragma: no cover
+    if TYPE_CHECKING:
+    raise NotImplementedError
+
+[html]
+directory = coverage_html
+
+[xml]
+output = coverage.xml

@@ -2,10 +2,10 @@ import math
 import random
 
 
-def run_algorithm(P_prior, P, N, K_prior, K, k_target):
+def run_algorithm(P_prior, P, N, K_prior, K, k_target, B):
+    """Run the model with B as a decimal-scale log-return barrier."""
     T = 1.0
     dt = T / K
-    B = -0.10
     alpha = 1.0
     gamma = 0.5
 
@@ -397,10 +397,9 @@ def predict_systemic_crash(k, N, w_star, d, L, W, beta_star):
     }
 
 
-def run_algorithm_mode2(P_prior, P, N, K_prior, K, k_target):
+def run_algorithm_mode2(P_prior, P, N, K_prior, K, k_target, B):
     T = 1.0
     dt = T / K
-    B = -0.10
     alpha = 1.0
     gamma = 0.5
 
@@ -567,6 +566,8 @@ def run_algorithm_mode2(P_prior, P, N, K_prior, K, k_target):
     print(f"Underflow flag (>= 700):                    {result['underflow_flag']}")
     print(f"Crash Probability P_N(Crash_{{k,N}}):         {result['crash_probability']:.6e}")
     print(f"Log Crash Probability:                      {result['log_crash_probability']:.6f}")
+    return result
+
 
 
 def solve_ldp_portfolio(mu_hat, sigma_hat, omega_tilde, v_star, I_q, K, T, B, lambda_risk=1.0, kappa_ldp=0.5, wp=0.3, tolerance=1e-8, max_steps=60):

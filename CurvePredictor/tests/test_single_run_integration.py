@@ -46,6 +46,9 @@ class SingleRunIntegrationTests(unittest.TestCase):
         self.assertTrue(math.isfinite(run.model_output["p_star"]))
         self.assertTrue(math.isfinite(run.model_output["I_q"]))
         self.assertTrue(0.0 <= run.model_output["crash_probability"] <= 1.0)
+        self.assertIsNotNone(run.mode2_output)
+        self.assertTrue(expected_keys.issubset(run.mode2_output))
+        self.assertTrue(0.0 <= run.mode2_output["crash_probability"] <= 1.0)
 
 
 if __name__ == "__main__":

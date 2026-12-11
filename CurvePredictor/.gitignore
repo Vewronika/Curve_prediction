@@ -1,0 +1,4 @@
+artifacts/
+coverage_html/
+coverage.xml
+.coverage

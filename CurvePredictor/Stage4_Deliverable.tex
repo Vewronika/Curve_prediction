@@ -1,0 +1,274 @@
+% !TEX program = pdflatex
+% =====================================================================
+% Stage 4 Document: Subsystem Integration & Alpha Testing Report
+% Compile with pdfLaTeX from the project root.
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+% ---------- Encoding, language, fonts ----------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[english]{babel}
+\usepackage{microtype}
+
+% ---------- Layout ----------
+\usepackage[a4paper,left=2.2cm,right=2.2cm,top=2.5cm,bottom=2.5cm]{geometry}
+\usepackage{fancyhdr}
+\usepackage{enumitem}
+\usepackage{float}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\setlist{itemsep=2pt,topsep=3pt}
+
+% ---------- Tables, colours, boxes ----------
+\usepackage[table]{xcolor}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{amssymb}
+\usepackage{caption}
+\usepackage[most]{tcolorbox}
+
+% ---------- Hyperlinks ----------
+\usepackage[colorlinks=true,linkcolor=blue!45!black,urlcolor=blue!45!black,
+  pdftitle={Stage 4 Document: Subsystem Integration and Alpha Testing},
+  pdfauthor={Veranika Karneichuk, Vladyslav Zelenkov}]{hyperref}
+
+% ---------- Project metadata ----------
+\newcommand{\ProjectTitle}{Curve Prediction/Classification in Wiener Space Using Wasserstein Geometry and McKean--Vlasov Approximation: Mathematical Foundations and Software Implementation}
+\newcommand{\DocTitle}{Stage 4 Document: Subsystem Integration \& Alpha Testing Report}
+\newcommand{\DocVersion}{1.0}
+\newcommand{\DocDate}{\today}
+\newcommand{\Supervisor}{Ph.D.\ D.Sc.\ Eng.\ / dr hab.\ in\.z.\ Agnieszka Jastrz\k{e}bska}
+\newcommand{\LabInstructor}{prof.\ dr hab.\ in\.z.\ W\l{}adys\l{}aw Homenda}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\renewcommand{\arraystretch}{1.2}
+\setlength{\tabcolsep}{5pt}
+
+% ---------- Headers and footers ----------
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Stage 4: Integration \& Alpha Testing}
+\fancyhead[R]{\small Version \DocVersion}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setcounter{tocdepth}{2}
+\setcounter{secnumdepth}{3}
+
+\begin{document}
+
+% =====================================================================
+% TITLE PAGE
+% =====================================================================
+\pagenumbering{roman}
+\begin{titlepage}
+  \thispagestyle{empty}
+  \centering
+  \vspace*{1.2cm}
+  {\large Warsaw University of Technology\par}
+  {\large Faculty of Mathematics and Information Science\par}
+  \vspace{0.6cm}
+  {\normalsize Engineering / Bachelor's Degree Project\par}
+  \vspace{2.0cm}
+  {\LARGE\bfseries \ProjectTitle\par}
+  \vspace{1.5cm}
+  \rule{\linewidth}{0.6pt}\par
+  \vspace{0.4cm}
+  {\Large\bfseries \DocTitle\par}
+  \vspace{0.4cm}
+  {\large Laboratory 4 -- Implementation Part 2\par}
+  \vspace{0.4cm}
+  \rule{\linewidth}{0.6pt}\par
+  \vspace{1.8cm}
+  \begin{tabular}{@{}r@{\hspace{1.2em}}l@{}}
+    \textbf{Authors:} & \begin{tabular}[t]{@{}l@{}}Veranika Karneichuk\\Vladyslav Zelenkov\end{tabular}\\[6pt]
+    \textbf{Supervisor:} & \Supervisor\\[6pt]
+    \textbf{Lab instructor:} & \LabInstructor\\[6pt]
+    \textbf{Date:} & \DocDate\\[6pt]
+    \textbf{Version:} & \DocVersion
+  \end{tabular}
+  \vfill
+\end{titlepage}
+
+% =====================================================================
+% ABSTRACT
+% =====================================================================
+\begin{abstract}
+\noindent
+This Stage 4 deliverable (Implementation Part 2) documents the integration of the application subsystems, the initial machine-learning model laboratory and comparison workflow, and the first econometric risk-analysis workflow. The application now provides navigation for the Predictor Engine, parameter experiments, Model Lab, Model Comparison, and Econometric Risk.
+
+The automated suite contains 88 passing tests, including focused tests of the mathematical algorithm, an end-to-end single-run test, model-comparison and econometric integration tests, and Streamlit AppTest checks. A separate synthetic performance benchmark was run, and a line-and-branch coverage report was generated. These results establish a tested alpha prototype; a complete manual demonstration of all pages and an independent peer/supervisor review remain to be completed before claiming full alpha acceptance.
+\end{abstract}
+\clearpage
+
+{\small\tableofcontents}
+\clearpage
+\pagenumbering{arabic}
+
+% =====================================================================
+% 1. SCOPE AND INTEGRATION
+% =====================================================================
+\section{Scope of Integration and Alpha Release Status}
+
+The Stage 4 implementation extends the Stage 3 Streamlit application and preserves the mathematical algorithm as a separate subsystem. The root application navigation currently exposes the following pages:
+
+\begin{itemize}
+  \item \textbf{Predictor Engine:} loads a selected market universe or uploaded CSV, validates the configuration, adapts prices to the mathematical algorithm, and presents the original algorithm output.
+  \item \textbf{Experiments:} runs one-factor parameter sweeps for the existing experiment configurations.
+  \item \textbf{Model Lab:} inspects saved model artifacts and provides controls to train the implemented classifiers.
+  \item \textbf{Model Comparison:} reruns the original algorithm and selected model variants on the same saved Predictor Engine input.
+  \item \textbf{Econometric Risk:} calculates per-asset GARCH volatility forecasts, DCC conditional-correlation summaries, and historical portfolio VaR/Expected Shortfall diagnostics.
+\end{itemize}
+
+\subsection{Machine-learning subsystem}
+
+The current tabular ML workflow uses the shared labeled-example and feature-building pipeline. Implemented classifiers are a prior-probability dummy baseline, Logistic Regression, Random Forest, Histogram Gradient Boosting, and a small MLP. Training uses a chronological holdout; deployment artifacts are stored separately by model so that training one classifier does not overwrite another. Model Comparison checks saved-model metadata and reports when a model does not support the selected configuration.
+
+The ML target represents the configured crash event in the dataset builder: at least \(k_{\text{target}}\) assets cross the drift-adjusted barrier \(B\) within the configured future horizon. These probabilities are experimental outputs and are not presented as validated real-world guarantees.
+
+\subsection{Econometric subsystem}
+
+The Econometric Risk page uses a longer daily history than the short Predictor Engine windows. The implementation requires at least 252 complete observations for GARCH/DCC analysis. It presents risk diagnostics separately from the algorithm's systemic-event probability because the measures answer different questions.
+
+% =====================================================================
+% 2. AUTOMATED TEST REPORT
+% =====================================================================
+\section{Automated Test Report}
+
+The suite was run in the project virtual environment on Windows 11, Python 3.14.7. The command was:
+
+\begin{verbatim}
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py"
+\end{verbatim}
+
+\begin{tcolorbox}[colback=gray!5,colframe=black!35,title=Observed test result]
+\begin{verbatim}
+Ran 88 tests in 54.522s
+OK
+\end{verbatim}
+\end{tcolorbox}
+
+The following coverage categories are represented:
+
+\begin{itemize}
+  \item \textbf{Unit tests:} data validation, price-window adaptation, feature and label generation, chronological splitting, model fitting/artifacts, input validation, database helpers, and experiment configuration. The added \texttt{tests/test\_algorithm.py} contributes 18 focused tests covering Gibbs weights, the bisection solver, barrier indicators, free energy/rate functions, the binomial-tail calculation, and systemic-crash outputs and monotonicity.
+  \item \textbf{Integration tests:} a CSV-to-adapter-to-real-algorithm run; a saved ML artifact compared with the original algorithm; and a deterministic synthetic price panel passed through GARCH, DCC, and tail-risk calculation.
+  \item \textbf{UI flow checks:} two Predictor Engine Streamlit AppTest cases. The algorithm functions are mocked in these UI tests; real algorithm behavior is exercised by the separate single-run integration test.
+\end{itemize}
+
+The headless Streamlit tests may print \texttt{missing ScriptRunContext} warnings. In this AppTest execution mode those warnings are expected and did not cause test failures.
+
+\subsection{Coverage result}
+
+Coverage was measured over the production source directories configured in \texttt{.coveragerc}, including application services, data access, the algorithm, econometrics, ML, shared UI, and Streamlit pages:
+
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+\textbf{Measure} & \textbf{Observed result}\\
+\midrule
+Statements & 1,536 of 2,537 covered (60.6\% statement coverage)\\
+Combined line/branch coverage reported by Coverage.py & 58\%\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Important:} the summary percentage includes page code not executed by the current tests. In particular, the Experiments, Model Lab, Model Comparison, and Econometric Risk page scripts still need dedicated UI-flow tests or a documented manual demonstration. The 58\% total is a baseline for improvement, not a pass/fail quality score.
+
+Generated reports:
+\begin{itemize}
+  \item HTML, line-by-line report: \texttt{coverage\_html/index.html}
+  \item XML report: \texttt{coverage.xml}
+\end{itemize}
+
+% =====================================================================
+% 3. PERFORMANCE BENCHMARK
+% =====================================================================
+\section{Synthetic Performance Benchmark}
+
+A standalone benchmarksssssss was run with fixed synthetic data. It reports execution time rather than enforcing a hardware-dependent timing threshold.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{Y Y r}
+\toprule
+\textbf{Operation} & \textbf{Workload} & \textbf{Time}\\
+\midrule
+Dataset generation & 20 assets, 756 daily observations, 9 configurations, stride 5 & 0.355 s\\
+Chronological ML evaluation & Dummy, Logistic Regression, Random Forest, Gradient Boosting, and MLP on 1,206 examples & 1.774 s\\
+Econometric analysis & 10 assets, 756 observations, 21-observation horizon & 1.913 s\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Benchmark environment: Windows 11, Python 3.14.7, NumPy 2.5.5, pandas 3.1.1, scikit-learn 1.9.1, and \texttt{arch} 9.0.0. The econometric benchmark used 10 assets, not the application's full 84-asset universe. These synthetic timings are a reproducible local baseline; they do not establish production performance or the runtime of a full live-data run.
+
+To repeat the benchmark:
+\begin{verbatim}
+.\.venv\Scripts\python.exe tests\benchmark_performance.py
+\end{verbatim}
+
+% =====================================================================
+% 4. ALPHA DEMONSTRATION
+% =====================================================================
+\section{Alpha Demonstration Protocol}
+
+\textbf{Demonstration status:} the automated tests pass, but a complete manual walkthrough of all current pages has not yet been recorded for this deliverable.
+
+\textbf{Suggested demonstration scenario:}
+\begin{enumerate}
+  \item Start the application from the project root with \verb|.\.venv\Scripts\python.exe -m streamlit run app.py|.
+  \item Run one Predictor Engine analysis using the same daily portfolio and configuration intended for comparison.
+  \item Open Model Comparison and run the original algorithm beside the selected saved models; show probabilities and any model-compatibility statuses.
+  \item Open Model Lab and show model metadata, features, and holdout metrics. Do not start a new training run unless training time and network availability allow it.
+  \item Open Econometric Risk using daily data and a history with at least 252 complete observations; show volatility, correlations, and VaR/ES as separate diagnostics.
+  \item Open Experiments and demonstrate one small parameter sweep.
+\end{enumerate}
+
+\textbf{Demonstration date:} \underline{\hspace{5cm}}\\
+\textbf{Supervisor feedback:} Pending demonstration and review.
+
+% =====================================================================
+% 5. REVIEW, LIMITATIONS, AND PROBLEMS
+% =====================================================================
+\section{Code Review, Limitations, and Problems}
+
+\begin{itemize}
+  \item \textbf{Review status:} automated tests and generated reports have been checked. Independent teammate/supervisor review and feedback are pending.
+  \item \textbf{Algorithm status:} the mathematical algorithm is under active development by its owner. This deliverable verifies software integration and execution paths; it does not claim independent proof of the model's mathematical correctness.
+  \item \textbf{Market-history limitation:} ML training uses current universe membership for historical prices, which can introduce survivorship bias. Point-in-time constituent membership has not been reconstructed.
+  \item \textbf{Model limitation:} saved ML models support only the configurations recorded in their artifact metadata. Unsupported settings are reported rather than silently treated as validated predictions.
+  \item \textbf{Econometric data requirement:} GARCH/DCC analysis requires a substantially longer daily history than the default Predictor Engine observation windows. The live full-universe runtime should be observed during the manual demonstration.
+  \item \textbf{Test-coverage limitation:} page-level tests currently focus on Predictor Engine. The other page scripts have lower or zero measured coverage and should be exercised manually or covered by additional AppTest tests.
+\end{itemize}
+
+% =====================================================================
+% 6. PROGRESS REPORT AND COMPLETION ESTIMATE
+% =====================================================================
+\section{Progress Report and Completion Estimate}
+
+\textbf{Completed in this stage:}
+\begin{itemize}
+  \item Added and integrated model-training and model-comparison workflows.
+  \item Added econometric volatility, correlation, and historical tail-risk analysis.
+  \item Added integration checks and a repeatable synthetic performance benchmark.
+  \item Generated line/branch coverage HTML and XML reports.
+\end{itemize}
+
+\textbf{Remaining work:} complete the manual alpha demonstration, obtain independent code/test review, address feedback, and decide which additional page-level tests or model-validation experiments are required.
+
+\textbf{Estimated project completion date:} \underline{\hspace{5cm}}\\
+\textbf{Estimate basis / assumptions:} \underline{\hspace{7cm}}
+
+\textbf{Meeting date:} \underline{\hspace{5cm}}\\
+\textbf{Problems raised during meeting:} \underline{\hspace{7cm}}
+
+\vfill
+\begin{center}
+\rule{0.72\linewidth}{0.4pt}\\
+\small Stage 4 progress and alpha-testing deliverable
+\end{center}
+
+\end{document}

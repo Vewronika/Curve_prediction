@@ -1,0 +1,2 @@
+-r requirements-ml.txt
+coverage>=7.6,<8
