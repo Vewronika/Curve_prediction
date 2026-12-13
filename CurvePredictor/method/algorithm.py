@@ -672,10 +672,9 @@ def solve_ldp_portfolio(mu_hat, sigma_hat, omega_tilde, v_star, I_q, K, T, B, la
     }
 
 
-def run_algorithm_mode3(P_prior, P, N, K_prior, K, k_target, lambda_risk=1.0, kappa_ldp=0.5):
+def run_algorithm_mode3(P_prior, P, N, K_prior, K, k_target, lambda_risk=1.0, kappa_ldp=0.5, B = -0.10):
     T = 1.0
     dt = T / K
-    B = -0.10
     alpha = 1.0
     gamma = 0.5
 

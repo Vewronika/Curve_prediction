@@ -3,6 +3,8 @@ pandas
 scikit-learn
 arch>=9.0,<10
 scipy
+# TODO: upgrade to yfinance 1.x (pandas 3 deprecation warnings are silenced in
+# data_acess/provider.py until then); re-run all tests and backtests after upgrading.
 yfinance>=0.2.65,<1
 streamlit
 plotly

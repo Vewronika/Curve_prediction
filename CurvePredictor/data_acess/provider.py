@@ -6,11 +6,31 @@ be excluded and optionally replaced by eligible assets from the same universe.
 from __future__ import annotations
 
 import datetime as dt
+import warnings
 from pathlib import Path
 from typing import Iterable
 
 import numpy as np
 import pandas as pd
+
+
+def silence_yfinance_pandas_warnings() -> None:
+    """Hide pandas 'will be removed in pandas 4' warnings raised inside yfinance only.
+
+    yfinance 0.2.65 still uses pandas features that pandas 3 marks as deprecated.
+    The data are correct; only the warnings are noise.  Warnings from our own code
+    and all other warning types are still shown.
+    Call it again right after ``import yfinance``: importing yfinance adds its own
+    rule at the front of the warning filters, which would otherwise override this one.
+    TODO: upgrade yfinance (1.x) and remove this filter; re-run all tests and
+    backtests after the upgrade, because a major version may change the downloads.
+    """
+    category = getattr(pd.errors, "Pandas4Warning", None)
+    if category is not None:
+        warnings.filterwarnings("ignore", category=category, module=r"yfinance(\.|$)")
+
+
+silence_yfinance_pandas_warnings()
 try:
     import streamlit as st
 except ImportError:  # Keep validation helpers unit-testable without the UI package.
@@ -116,6 +136,7 @@ def fetch_stock_data(tickers: list[str], end_date, interval: str = "1d", require
 
     try:
         import yfinance as yf
+        silence_yfinance_pandas_warnings()  # must run after the import, see the function
         cache_dir = Path(__file__).resolve().parents[1] / "artifacts" / "yfinance_cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
         set_cache_location = getattr(yf, "set_tz_cache_location", None)

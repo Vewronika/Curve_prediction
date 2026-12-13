@@ -1,0 +1,13 @@
+# The nine original Select Sector SPDR ETFs (all listed on 1998-12-22).
+# Used for the long crash-signal test 1999-2026: the funds existed for the whole
+# period, so there is no survivorship bias (unlike the current top-200 stock list).
+# XLRE (2015) and XLC (2018) are left out because they did not exist early on.
+XLB
+XLE
+XLF
+XLI
+XLK
+XLP
+XLU
+XLV
+XLY

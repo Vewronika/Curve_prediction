@@ -1,0 +1,22 @@
+# The 17 iShares MSCI country ETFs that started trading in March 1996 (then called WEBS).
+# Used as a fresh test set for the Mode 3 crash signal, 1996-2026. The funds existed for
+# the whole period, so there is no survivorship bias. Countries:
+# Australia, Canada, Sweden, Germany, Hong Kong, Italy, Japan, Belgium, Switzerland,
+# Malaysia, Netherlands, Austria, Spain, France, Singapore, United Kingdom, Mexico.
+EWA
+EWC
+EWD
+EWG
+EWH
+EWI
+EWJ
+EWK
+EWL
+EWM
+EWN
+EWO
+EWP
+EWQ
+EWS
+EWU
+EWW
