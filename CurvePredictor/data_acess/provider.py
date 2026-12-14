@@ -108,12 +108,39 @@ def _period_days(interval: str, required_rows: int) -> int:
 @st.cache_data(ttl=900, max_entries=20, show_spinner=False)
 def fetch_stock_data(tickers: list[str], end_date, interval: str = "1d", required_rows: int = 61) -> pd.DataFrame:
     """Fetch adjusted close prices. Returns incomplete columns without filling them."""
+    tickers = _clean_tickers(tickers)
+    end = _date(end_date)
+    start = end - dt.timedelta(days=_period_days(interval, required_rows))
+    return _download_close_prices(tickers, start, end, interval)
+
+
+@st.cache_data(ttl=900, max_entries=20, show_spinner=False)
+def fetch_prices_after(tickers: list[str], start_date, interval: str = "1d", steps: int = 10, today=None) -> pd.DataFrame:
+    """Adjusted close prices from ``start_date`` (inclusive) forward.
+
+    Used to check what happened after a past analysis date. The span covers
+    about ``steps`` observations and never goes past ``today``. The first row
+    is normally ``start_date`` itself, so returns can be measured from a price
+    downloaded together with the later ones.
+    """
+    tickers = _clean_tickers(tickers)
+    start = _date(start_date)
+    last_day = _date(today) if today is not None else dt.date.today()
+    end = min(start + dt.timedelta(days=_period_days(interval, steps + 1)), last_day)
+    if end < start:
+        raise NoMarketDataError(f"No prices can exist after {start.isoformat()} yet.")
+    return _download_close_prices(tickers, start, end, interval)
+
+
+def _clean_tickers(tickers) -> list[str]:
     tickers = list(dict.fromkeys(str(t).strip() for t in tickers if str(t).strip()))
     if not tickers:
         raise ValueError("No companies were provided.")
-    end = _date(end_date)
-    start = end - dt.timedelta(days=_period_days(interval, required_rows))
+    return tickers
 
+
+def _download_close_prices(tickers: list[str], start: dt.date, end: dt.date, interval: str) -> pd.DataFrame:
+    """Download closing prices from ``start`` through ``end`` (both inclusive)."""
     try:
         import yfinance as yf
         cache_dir = Path(__file__).resolve().parents[1] / "artifacts" / "yfinance_cache"
@@ -124,7 +151,7 @@ def fetch_stock_data(tickers: list[str], end_date, interval: str = "1d", require
         downloaded = yf.download(
             tickers=tickers,
             start=start.isoformat(),
-            # yfinance's end date is exclusive; include the selected anchor date.
+            # yfinance's end date is exclusive; include the last requested day.
             end=(end + dt.timedelta(days=1)).isoformat(),
             interval=interval,
             auto_adjust=True,

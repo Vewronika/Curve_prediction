@@ -16,7 +16,7 @@ def run_algorithm(P_prior, P, N, K_prior, K, k_target, B):
         initial_prior_price = P_prior[i][0]
         final_prior_price = P_prior[i][K_prior]
         total_prior_log_return = math.log(final_prior_price / initial_prior_price)
-    mu_hat[i] = total_prior_log_return / K_prior if K_prior > 0 else 0.0
+        mu_hat[i] = total_prior_log_return / K_prior if K_prior > 0 else 0.0
 
     # 1.2 Cumulative log-returns in active window: Y_i(t_m) = log(P_i(t_m) / P_i(0))
     Y = [[0.0 for m in range(K + 1)] for i in range(N)]

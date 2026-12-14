@@ -1,0 +1,20 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "curvepredictor",
+      "runtimeExecutable": "C:/Diploma/CurvePredictor/.venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "streamlit",
+        "run",
+        "C:/Diploma/CurvePredictor/app.py",
+        "--server.port",
+        "8517",
+        "--server.headless",
+        "true"
+      ],
+      "port": 8517
+    }
+  ]
+}

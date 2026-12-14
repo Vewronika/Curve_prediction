@@ -18,6 +18,7 @@ navigation = st.navigation(
         "Analysis": [
             st.Page("pages/1_Predictor_Engine.py", title="Predictor Engine", icon=":material/query_stats:"),
             st.Page("pages/2_Experiments.py", title="Experiments", icon=":material/science:"),
+            st.Page("pages/6_Backtest.py", title="Backtest", icon=":material/history:"),
         ],
         "Models": [
             st.Page("pages/4_Model_Lab.py", title="Model Lab", icon=":material/model_training:"),

@@ -8,6 +8,9 @@ import plotly.graph_objects as go
 import pandas as pd
 from data_acess.provider import parse_uploaded_csv
 from data_acess.db_utils import fetch_all_dataset_names, fetch_companies_by_dataset
+from application.backtest import prefill_from_run
+from method import algorithm_fast
+from application.outcome import check_market_outcome
 from application.pipeline import InsufficientObservationsError, run_prediction
 from ui import ACCENT, DIVERGING, MUTED, MUTED_LINE, RISK, page_header, stepper
 
@@ -27,12 +30,32 @@ if "step" not in st.session_state:
 if "data_source" not in st.session_state:
     st.session_state.data_source = "Live Market Data (yfinance)"
 
+# Streamlit deletes a widget's value after a run in which the widget is not
+# drawn. Steps 1 and 2 are not drawn on step 3, so a second run of step 3 (any
+# click there) would lose the target date, interval and windows. A plain copy
+# is kept when moving to the next step and put back whenever a value is gone.
+SAVED_SETTINGS_KEY = "_saved_run_settings"
+SETTING_KEYS = (
+    "company_range", "ui_company_selection", "replace_incomplete_assets",
+    "target_date", "frequency", "advanced_mode", "future_k", "K", "K_prior", "k_target", "b_percent",
+)
+for _key, _value in st.session_state.get(SAVED_SETTINGS_KEY, {}).items():
+    if _key not in st.session_state:
+        st.session_state[_key] = _value
+
+
+def save_settings():
+    saved = dict(st.session_state.get(SAVED_SETTINGS_KEY, {}))
+    saved.update({key: st.session_state[key] for key in SETTING_KEYS if key in st.session_state})
+    st.session_state[SAVED_SETTINGS_KEY] = saved
+
 
 def sync_data_source():
     st.session_state.data_source = st.session_state._data_source_widget
 
 
 def next_step():
+    save_settings()
     st.session_state.step += 1
 
 
@@ -46,6 +69,113 @@ def edit_settings():
 
 def reset_wizard():
     st.session_state.step = 1
+
+def render_outcome_card(prices, *, is_market_data, k_prior, k, k_target, b_percent, interval, probability):
+    """Show whether the forecast event really happened after the target date."""
+    st.subheader("What actually happened")
+    if not is_market_data:
+        st.caption(
+            "The outcome check needs live market data, so it is not available for an uploaded CSV."
+        )
+        return
+
+    steps_word = {"1d": "trading days", "1wk": "weeks", "1h": "trading hours"}.get(interval, "steps")
+    st.caption(
+        f"The forecast is about the {k} {steps_word} after the target date. Here the app downloads the real prices "
+        f"for that period and applies the same rule as the algorithm: an asset counts when its return since the target "
+        f"date, minus its normal trend from the prior window, reaches B = {b_percent:g}%."
+    )
+    try:
+        with st.spinner("Downloading prices after the target date..."):
+            outcome = check_market_outcome(
+                prices, k_prior=k_prior, k=k, k_target=k_target, b_percent=b_percent, interval=interval
+            )
+    except Exception as exc:  # the main result is still valid; only this check failed
+        st.warning(f"Could not check the outcome: {exc}")
+        return
+
+    target = outcome.cutoff_date.strftime("%Y-%m-%d")
+    last = outcome.last_observed_date
+    last_text = last.strftime("%Y-%m-%d") if last is not None else None
+    crossed, n = outcome.crash_count, outcome.asset_count
+    if outcome.status == "crash":
+        first_hit = sorted(outcome.first_crossing.values())[k_target - 1].strftime("%Y-%m-%d")
+        st.error(
+            f"**The event happened.** {crossed} of {n} assets reached the barrier "
+            f"(at least {k_target} needed). The count reached {k_target} on {first_hit}."
+        )
+    elif outcome.status == "no_crash":
+        st.success(
+            f"**The event did not happen.** In the {k} {steps_word} after {target} "
+            f"(through {last_text}), {crossed} of {n} assets reached the barrier; {k_target} were needed."
+        )
+    elif outcome.status == "pending":
+        st.info(
+            f"**Not final yet.** {outcome.steps_observed} of {k} {steps_word} have passed (through {last_text}). "
+            f"So far {crossed} of {n} assets reached the barrier; {k_target} are needed. "
+            f"The answer is final after {outcome.steps_remaining} more {steps_word}."
+        )
+    else:
+        st.info(
+            f"**The forecast period has not started yet.** There are no prices after {target}. "
+            f"Run this again after the next {k} {steps_word} to see the outcome."
+        )
+
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Forecast probability", f"{probability * 100:.2f}%")
+    col2.metric(f"Reached B ({k_target} needed)", f"{crossed} of {n}")
+    col3.metric("Steps observed", f"{outcome.steps_observed} / {k}")
+
+    if outcome.missing_assets:
+        st.warning(
+            "No prices after the target date for: " + ", ".join(outcome.missing_assets)
+            + ". They are not counted, so the real number of crossings could be higher."
+        )
+    if outcome.skipped_rows:
+        st.caption(
+            f"{outcome.skipped_rows} date(s) were skipped because some asset had no price that day (prices are never filled in)."
+        )
+
+    if outcome.paths is not None:
+        figure = go.Figure()
+        for asset in outcome.paths.columns:
+            hit = asset in outcome.first_crossing
+            figure.add_scatter(
+                x=outcome.paths.index,
+                y=outcome.paths[asset],
+                mode="lines",
+                name=asset,
+                line=dict(color=RISK if hit else MUTED_LINE, width=2 if hit else 1),
+                showlegend=hit and len(outcome.first_crossing) <= 12,
+                hovertemplate=f"{asset}<br>%{{x}}<br>%{{y:.2f}}%<extra></extra>",
+            )
+        figure.add_hline(
+            y=b_percent,
+            line_dash="dash",
+            line_color=RISK,
+            annotation_text=f"Barrier B = {b_percent:g}%",
+            annotation_position="bottom right",
+        )
+        figure.update_layout(
+            title="Each asset after the target date (crossed assets in red)",
+            xaxis_title="Date",
+            yaxis_title="Return since target date minus trend (log %)",
+            height=420,
+            margin=dict(l=24, r=24, t=64, b=28),
+        )
+        st.plotly_chart(figure, width="stretch", theme=None)
+    st.caption(
+        "One outcome cannot show whether a probability was right: a 20% forecast should miss most of the time. "
+        "Judging the model needs many past dates."
+    )
+    if st.button("See how this setup performed over history →", width="stretch",
+                 help="Opens the Backtest tab with these companies and settings."):
+        context = st.session_state.get("last_prediction_context")
+        if context:
+            st.session_state.backtest_prefill = prefill_from_run(context, st.session_state.get("selected_universe"))
+            st.session_state.pop("backtest_live_result", None)
+        st.switch_page("pages/6_Backtest.py")
+
 
 step_labels = ["Choose data", "Configure model", "Review results"]
 current_step = st.session_state.step
@@ -80,6 +210,7 @@ if st.session_state.step == 1:
             selected_dataset = st.selectbox("Select Market Universe", available_datasets,
                                              index=available_datasets.index(default_dataset))
 
+            st.session_state.selected_universe = selected_dataset
             companies_df = fetch_companies_by_dataset(selected_dataset)
             total_companies = len(companies_df)
             st.session_state.all_dataset_tickers = companies_df["ticker"].tolist()
@@ -401,6 +532,8 @@ elif st.session_state.step == 3:
                 interval=st.session_state.get("frequency"),
                 replace_incomplete=st.session_state.get("replace_incomplete_assets", True),
                 include_mode2=False,
+                # Same results as method/algorithm.py (checked by tests/test_algorithm_fast.py), much faster.
+                model_runner=algorithm_fast.run_algorithm_fast,
             )
             raw_df = run.prices
             data_report = run.data_report
@@ -496,7 +629,20 @@ elif st.session_state.step == 3:
                 f"{results['crash_probability'] * 100:.4f}%",
             )
         st.caption(
-            "This page runs the original stochastic algorithm. Open Model comparison to run it alongside selected model variants."
+            "This page runs the original stochastic algorithm (Mode 1) with a faster implementation that gives the same result. "
+            "Open Model comparison to run it alongside selected model variants."
+        )
+
+        st.markdown("---")
+        render_outcome_card(
+            raw_df,
+            is_market_data=is_market_data,
+            k_prior=K_prior,
+            k=K,
+            k_target=k_target,
+            b_percent=b_percent,
+            interval=st.session_state.get("frequency", "1d"),
+            probability=results["crash_probability"],
         )
 
         st.markdown("---")

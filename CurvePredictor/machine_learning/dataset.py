@@ -73,25 +73,9 @@ def build_labeled_examples(
         prior = matrix[prior_start : active_start + 1]
         active = matrix[active_start : cutoff + 1]
 
-        prior_returns = np.diff(np.log(prior), axis=0)
-        drift = np.log(prior[-1] / prior[0]) / k_prior
-        active_log_returns = np.log(active / active[0])
-        steps = np.arange(k_active + 1, dtype=float)[:, None]
-        active_residuals = active_log_returns - steps * drift[None, :]
-        active_increments = np.diff(active_residuals, axis=0)
-
+        drift = prior_drift(prior)
         future = matrix[cutoff + 1 : cutoff + horizon + 1]
-        future_log_returns = np.log(future / matrix[cutoff])
-        future_steps = np.arange(1, horizon + 1, dtype=float)[:, None]
-        future_residuals = future_log_returns - future_steps * drift[None, :]
-        asset_crossings = np.min(future_residuals, axis=0) <= barrier
-
-        prior_volatility = np.std(prior_returns, axis=0, ddof=0)
-        active_volatility = np.std(active_increments, axis=0, ddof=0)
-        active_min = np.min(active_residuals, axis=0)
-        active_peak = np.maximum.accumulate(active_log_returns, axis=0)
-        active_drawdown = np.min(active_log_returns - active_peak, axis=0)
-        active_total_return = active_log_returns[-1]
+        asset_crossings = future_barrier_crossings(future, matrix[cutoff], drift, barrier)
 
         row = {
             "k_prior": float(k_prior),
@@ -100,15 +84,7 @@ def build_labeled_examples(
             "b_percent": b_percent,
             "k_target": float(k_target),
             "N": float(n_assets),
-            "prior_mean_return": float(np.mean(drift)),
-            "prior_return_dispersion": float(np.std(drift)),
-            "prior_mean_volatility": float(np.mean(prior_volatility)),
-            "active_mean_return": float(np.mean(active_total_return)),
-            "active_return_dispersion": float(np.std(active_total_return)),
-            "active_mean_volatility": float(np.mean(active_volatility)),
-            "active_mean_min_residual": float(np.mean(active_min)),
-            "active_mean_drawdown": float(np.mean(active_drawdown)),
-            "active_fraction_below_barrier": float(np.mean(active_min <= barrier)),
+            **window_features(prior, active, barrier),
         }
         feature_rows.append(row)
         labels.append(int(np.count_nonzero(asset_crossings) >= int(k_target)))
@@ -246,18 +222,6 @@ def build_prediction_features(
     prior_start = active_start - k_prior
     prior = matrix[prior_start : active_start + 1]
     active = matrix[active_start : cutoff + 1]
-    prior_returns = np.diff(np.log(prior), axis=0)
-    drift = np.log(prior[-1] / prior[0]) / k_prior
-    active_log_returns = np.log(active / active[0])
-    active_steps = np.arange(k_active + 1, dtype=float)[:, None]
-    active_residuals = active_log_returns - active_steps * drift[None, :]
-    active_increments = np.diff(active_residuals, axis=0)
-    prior_volatility = np.std(prior_returns, axis=0, ddof=0)
-    active_volatility = np.std(active_increments, axis=0, ddof=0)
-    active_min = np.min(active_residuals, axis=0)
-    active_peak = np.maximum.accumulate(active_log_returns, axis=0)
-    active_drawdown = np.min(active_log_returns - active_peak, axis=0)
-    active_total_return = active_log_returns[-1]
     barrier = b_percent / 100.0
 
     return pd.DataFrame(
@@ -269,19 +233,63 @@ def build_prediction_features(
                 "b_percent": b_percent,
                 "k_target": float(k_target),
                 "N": float(matrix.shape[1]),
-                "prior_mean_return": float(np.mean(drift)),
-                "prior_return_dispersion": float(np.std(drift)),
-                "prior_mean_volatility": float(np.mean(prior_volatility)),
-                "active_mean_return": float(np.mean(active_total_return)),
-                "active_return_dispersion": float(np.std(active_total_return)),
-                "active_mean_volatility": float(np.mean(active_volatility)),
-                "active_mean_min_residual": float(np.mean(active_min)),
-                "active_mean_drawdown": float(np.mean(active_drawdown)),
-                "active_fraction_below_barrier": float(np.mean(active_min <= barrier)),
+                **window_features(prior, active, barrier),
             }
         ],
         index=pd.DatetimeIndex([prices.index[-1]], name="cutoff"),
     )
+
+
+def prior_drift(prior: np.ndarray) -> np.ndarray:
+    """Per-step drift of each asset over the prior window (rows = time)."""
+    return np.log(prior[-1] / prior[0]) / (len(prior) - 1)
+
+
+def future_barrier_crossings(
+    future: np.ndarray, cutoff_prices: np.ndarray, drift: np.ndarray, barrier: float
+) -> np.ndarray:
+    """True for each asset whose drift-adjusted future log return reaches the barrier.
+
+    ``future`` holds the ``horizon`` price rows after the cutoff. The path is
+    measured from the cutoff price, and ``drift`` per step is subtracted, as in
+    the algorithm's centred trajectories.
+    """
+    future_log_returns = np.log(future / cutoff_prices)
+    future_steps = np.arange(1, len(future) + 1, dtype=float)[:, None]
+    future_residuals = future_log_returns - future_steps * drift[None, :]
+    return np.min(future_residuals, axis=0) <= barrier
+
+
+def window_features(prior: np.ndarray, active: np.ndarray, barrier: float) -> dict[str, float]:
+    """Market features from the prior and active windows only (rows = time).
+
+    The two windows share their boundary row, as in ``data_acess.math_adapter``.
+    """
+    k_active = len(active) - 1
+    prior_returns = np.diff(np.log(prior), axis=0)
+    drift = prior_drift(prior)
+    active_log_returns = np.log(active / active[0])
+    steps = np.arange(k_active + 1, dtype=float)[:, None]
+    active_residuals = active_log_returns - steps * drift[None, :]
+    active_increments = np.diff(active_residuals, axis=0)
+
+    prior_volatility = np.std(prior_returns, axis=0, ddof=0)
+    active_volatility = np.std(active_increments, axis=0, ddof=0)
+    active_min = np.min(active_residuals, axis=0)
+    active_peak = np.maximum.accumulate(active_log_returns, axis=0)
+    active_drawdown = np.min(active_log_returns - active_peak, axis=0)
+    active_total_return = active_log_returns[-1]
+    return {
+        "prior_mean_return": float(np.mean(drift)),
+        "prior_return_dispersion": float(np.std(drift)),
+        "prior_mean_volatility": float(np.mean(prior_volatility)),
+        "active_mean_return": float(np.mean(active_total_return)),
+        "active_return_dispersion": float(np.std(active_total_return)),
+        "active_mean_volatility": float(np.mean(active_volatility)),
+        "active_mean_min_residual": float(np.mean(active_min)),
+        "active_mean_drawdown": float(np.mean(active_drawdown)),
+        "active_fraction_below_barrier": float(np.mean(active_min <= barrier)),
+    }
 
 
 def _positive_integer(name: str, value: int) -> None:
