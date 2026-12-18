@@ -76,17 +76,26 @@ CARDS = [
         ":material/science:",
     ),
     (
+        "backtest",
+        "Backtest",
+        "Score every model against what really happened on many past dates: research history "
+        "without survivorship bias, or your own portfolio.",
+        "pages/6_Backtest.py",
+        ":material/history:",
+    ),
+    (
         "lab",
         "Model Lab",
-        "Inspect saved classifiers or train new ones, with a chronological holdout evaluation "
-        "against simple baselines.",
+        "Train the machine-learning models and the meta-model on the research history, with honest "
+        "walk-forward testing on unseen years.",
         "pages/4_Model_Lab.py",
         ":material/model_training:",
     ),
     (
         "comparison",
         "Model Comparison",
-        "Re-run your latest Engine input through the original algorithm and the ML models, side by side.",
+        "Your latest Engine input through all four algorithm modes, the ML models and the combined "
+        "meta-model, side by side.",
         "pages/3_Model_Comparison.py",
         ":material/compare_arrows:",
     ),
@@ -99,7 +108,7 @@ CARDS = [
     ),
 ]
 
-for row in (CARDS[:3], CARDS[3:]):
+for row in (CARDS[:3], CARDS[3:]):  # two rows of three
     columns = st.columns(3)
     for column, (key, title, text, path, icon) in zip(columns, row):
         with column.container(border=True, key=f"nav_{key}"):

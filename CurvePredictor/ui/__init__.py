@@ -13,6 +13,7 @@ from .theme import (
     VIOLET,
     apply_theme,
     page_header,
+    page_link,
     register_plotly_template,
     stepper,
 )
@@ -20,5 +21,5 @@ from .theme import (
 __all__ = [
     "ACCENT", "AMBER", "BLUE", "DIVERGING", "GREEN", "MUTED", "MUTED_BAR",
     "MUTED_LINE", "RISK", "TEXT", "VIOLET",
-    "apply_theme", "page_header", "register_plotly_template", "stepper",
+    "apply_theme", "page_header", "page_link", "register_plotly_template", "stepper",
 ]

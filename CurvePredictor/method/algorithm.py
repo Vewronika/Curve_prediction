@@ -309,6 +309,12 @@ def find_rate_function_I(q, p_star, w_star, d, L, W, beta_star, tolerance=1e-6, 
     if q <= p_star:
         return 0.0, w_star
 
+    # Case 1b: no synthetic path crossed the barrier (p* = 0). No tilt can move
+    # weight onto crossing paths, so no weights reach the share q and the rate
+    # is infinite. Without this, I*(q) came out as 0 and log P as 0 ("certain").
+    if p_star <= 0.0:
+        return math.inf, w_star
+
     # Case 2: Rare crash regime (q > p*), find theta* via bisection
     theta_low = 0.0
     theta_high = 0.5

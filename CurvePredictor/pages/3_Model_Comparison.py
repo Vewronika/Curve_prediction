@@ -1,145 +1,139 @@
-"""Run selected model variants on the latest Predictor Engine price panel."""
+"""Every crash-probability model on the latest Predictor Engine input."""
 from __future__ import annotations
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from application.model_comparison import (
-    LOGISTIC_MODEL,
-    MODE2_MODEL,
-    RANDOM_FOREST_MODEL,
-    DUMMY_MODEL,
-    GRADIENT_BOOSTING_MODEL,
-    MLP_MODEL,
-    compare_models,
-)
-from ui import ACCENT, MUTED_BAR, page_header
+from application.model_comparison import compare_models
+from application.trained_models import cached_trained_models
+from machine_learning.stacking import label
+from ui import ACCENT, AMBER, VIOLET, page_header, page_link
+
+KIND_COLORS = {"algorithm": ACCENT, "ml": VIOLET, "meta": AMBER}
+KIND_NAMES = {"algorithm": "Algorithm", "ml": "Machine learning", "meta": "Meta-model"}
+
+
+def _percent(value) -> str:
+    if value is None or pd.isna(value):
+        return "—"
+    if 0 < value < 0.0001:
+        return f"{value * 100:.1e}%"
+    return f"{value * 100:.2f}%"
+
+
+def _number(value) -> str:
+    return "—" if value is None or pd.isna(value) else f"{value:.3f}"
 
 
 page_header(
     "Model comparison",
-    "Rerun the original algorithm alongside selected alternatives on the same saved input.",
+    "Every model's crash probability for your latest Predictor Engine run, and how good each was on unseen years.",
     eyebrow="Models · Benchmark",
 )
 
 context = st.session_state.get("last_prediction_context")
 if context is None:
-    st.info(
-        "Run an analysis in Predictor Engine first. This page uses that run’s exact price panel and settings for comparison."
-    )
+    st.info("Run an analysis in Predictor Engine first. This page uses that run's prices and settings.")
+    page_link("pages/1_Predictor_Engine.py", "Open Predictor Engine", icon=":material/query_stats:")
     st.stop()
 
 st.subheader("Input from the latest Predictor Engine run")
-summary_columns = st.columns(4)
-summary_columns[0].metric("Assets (N)", context["asset_count"])
-summary_columns[1].metric("Crash count (k)", context["k_target"])
-summary_columns[2].metric("Prior / active windows", f"{context['k_prior']} / {context['k']}")
-summary_columns[3].metric("Barrier (B)", f"{context['b_percent']:g}%")
+summary = st.columns(4)
+summary[0].metric("Assets (N)", context["asset_count"])
+summary[1].metric("Crash count (k)", context["k_target"])
+summary[2].metric("Prior / active windows", f"{context['k_prior']} / {context['k']}")
+summary[3].metric("Barrier (B)", f"{context['b_percent']:g}%")
 st.caption(
-    f"Source: {context.get('data_source') or 'Saved price panel'} · "
-    f"Frequency: {context.get('frequency', 'unknown')} · "
-    f"Price rows: {len(context['prices'])} · "
+    f"Source: {context.get('data_source') or 'saved price panel'} · Interval: {context.get('frequency', '1d')} · "
     f"Target date: {context.get('target_date') or 'not specified'}"
 )
 
-st.subheader("Choose additional models")
-st.caption(
-    "The original algorithm always runs as the reference. Select any additional models to run with it."
-)
-with st.form("model_comparison_form"):
-    selected_models = st.multiselect(
-        "Models to include",
-        options=[
-            MODE2_MODEL,
-            DUMMY_MODEL,
-            LOGISTIC_MODEL,
-            RANDOM_FOREST_MODEL,
-            GRADIENT_BOOSTING_MODEL,
-            MLP_MODEL,
-        ],
-        default=[
-            MODE2_MODEL,
-            DUMMY_MODEL,
-            LOGISTIC_MODEL,
-            RANDOM_FOREST_MODEL,
-            GRADIENT_BOOSTING_MODEL,
-            MLP_MODEL,
-        ],
-        key="comparison_models",
-        help="Choose multiple variants for the same saved input. Unsupported settings are reported in the results table.",
-    )
-    submitted = st.form_submit_button("Run comparison", type="primary")
+try:
+    trained = cached_trained_models()
+except Exception as exc:  # an old or broken file must not break the page
+    trained = None
+    st.warning(f"The saved models could not be loaded ({exc}). Retrain them in Model Lab.")
 
-if submitted:
-    try:
-        with st.spinner("Running the selected models on the saved price panel..."):
-            run, rows = compare_models(
-                prices=context["prices"],
-                k_prior=context["k_prior"],
-                k=context["k"],
-                k_target=context["k_target"],
-                b_percent=context["b_percent"],
-                frequency=context.get("frequency", "1d"),
-                selected_models=selected_models,
-            )
-        st.session_state.model_comparison_result = {
-            "run_id": context["run_id"],
-            "selected_models": list(selected_models),
-            "rows": rows,
-            "model_output": run.model_output,
-        }
-    except Exception as exc:
-        st.session_state.pop("model_comparison_result", None)
-        st.error(f"The comparison could not be completed: {exc}")
+try:
+    with st.spinner("Running all models..."):
+        comparison = compare_models(
+            prices=context["prices"], k_prior=context["k_prior"], k=context["k"], k_target=context["k_target"],
+            b_percent=context["b_percent"], frequency=context.get("frequency", "1d"), trained=trained,
+        )
+except Exception as exc:
+    st.error(f"The comparison could not be completed: {exc}")
+    st.stop()
 
-comparison = st.session_state.get("model_comparison_result")
-if comparison is not None:
-    if comparison.get("run_id") != context["run_id"]:
-        st.info("The Predictor Engine input has changed. Run comparison again to refresh these results.")
-    elif comparison.get("selected_models") != list(selected_models):
-        st.info("Your model selection has changed. Run comparison again to apply it.")
+table = comparison.table()
+mode1 = table.loc[table["key"] == "mode1", "probability"].iloc[0]
+
+st.subheader("Result")
+with st.container(key="result_hero"):
+    hero = st.columns(2)
+    if comparison.final is not None:
+        hero[0].metric("Combined estimate (meta-model)", _percent(comparison.final.probability),
+                       help="A small neural network that combines all models below.")
     else:
-        st.subheader("Results")
-        chart_data = pd.DataFrame(comparison["rows"])
-        chart_data["Probability"] = pd.to_numeric(chart_data["Probability"], errors="coerce")
-        chart_data = chart_data.dropna(subset=["Probability"])
-        if not chart_data.empty:
-            bar_colors = [
-                ACCENT if name == "Original algorithm" else MUTED_BAR
-                for name in chart_data["Model"]
-            ]
-            comparison_figure = go.Figure(
-                go.Bar(
-                    x=chart_data["Model"],
-                    y=chart_data["Probability"] * 100,
-                    marker_color=bar_colors,
-                    texttemplate="%{y:.3f}%",
-                    textposition="outside",
-                    cliponaxis=False,
-                    hovertemplate="%{x}<br>%{y:.4f}%<extra></extra>",
-                )
-            )
-            comparison_figure.update_layout(
-                title="Estimated crash probability by model",
-                yaxis_title="Crash probability (%)",
-                height=400,
-                showlegend=False,
-            )
-            st.plotly_chart(comparison_figure, width="stretch", theme=None)
-        table = pd.DataFrame(comparison["rows"])
-        table["Probability"] = table["Probability"].map(
-            lambda value: f"{value * 100:.4f}%" if pd.notna(value) else "—"
-        )
-        table = table.rename(columns={"Probability": "Crash probability"})
-        st.dataframe(table, width="stretch", hide_index=True)
-        st.caption(
-        "The trained ML estimates are shown when the saved models support these settings. "
-        "Dummy prior is a pooled training-set rate and ignores the current run’s features and settings."
-        )
+        hero[0].metric("Combined estimate (meta-model)", "not trained")
+    hero[1].metric("Original algorithm (Mode 1)", _percent(mode1))
+recommendation = comparison.recommendation
+if recommendation:
+    best = recommendation["best_model"]
+    best_probability = table.loc[table["key"] == best, "probability"]
+    shown_probability = f" It says **{_percent(best_probability.iloc[0])}** for this run." if len(best_probability) else ""
+    st.info(
+        f"**Model selector:** for setups like this one ({recommendation['size']}, {recommendation['barrier']}), "
+        f"the most accurate model on the test years was **{label(best)}** (Brier {recommendation['best_brier']:.3f}; "
+        f"meta-model {recommendation['meta_brier']:.3f}; {int(recommendation['rows'])} test dates).{shown_probability}"
+    )
 
-st.divider()
-st.caption(
-    "The ML models are exploratory prototypes. Their training universe uses current membership, "
-    "and portfolio composition can differ from historical training data."
+for note in comparison.notes:
+    st.warning(note)
+
+st.subheader("All models")
+chart = table.dropna(subset=["probability"]).iloc[::-1]
+figure = go.Figure(go.Bar(
+    x=chart["probability"] * 100, y=chart["label"], orientation="h",
+    marker_color=[KIND_COLORS[k] for k in chart["kind"]],
+    text=[_percent(p) for p in chart["probability"]], textposition="outside", cliponaxis=False,
+    hovertemplate="%{y}: %{x:.3f}%<extra></extra>",
+))
+figure.update_layout(
+    height=60 + 34 * len(chart), margin=dict(l=24, r=60, t=20, b=28), showlegend=False,
+    xaxis=dict(title="Crash probability (%)", range=[0, max(5.0, float(chart["probability"].max()) * 118)]),
 )
+st.plotly_chart(figure, width="stretch", theme=None)
+st.caption("Blue: the algorithm (4 modes). Violet: machine-learning models. Amber: the meta-model that combines them.")
+
+shown = pd.DataFrame({
+    "Model": table["label"],
+    "Type": table["kind"].map(KIND_NAMES),
+    "Crash probability": table["probability"].map(_percent),
+    "Brier on test years": table["test_brier"].map(_number),
+    "Skill vs. average": table["test_skill"].map(_number),
+    "What it is": table["description"],
+})
+st.dataframe(shown, hide_index=True, width="stretch")
+
+with st.expander("How to read this"):
+    st.markdown(
+        "- **Crash probability** is each model's estimate that at least k of the N assets fall to B within the next K steps.\n"
+        "- **Brier on test years** is the average squared error of a model's probabilities on the most recent years "
+        "of the research data, which no model saw during training. Lower is better.\n"
+        "- **Skill vs. average** compares that with always saying the average crash frequency: above 0 beats it, "
+        "below 0 is worse.\n"
+        "- The algorithm modes are known to give probabilities that are too low. The ML models learn from what "
+        "really happened, and the meta-model learns which model to trust in which situation.\n"
+        "- One run cannot show which model is right. The **Backtest** page scores them over many past dates."
+    )
+
+if comparison.models_available:
+    meta = comparison.metadata
+    st.caption(
+        f"ML models trained on {meta.get('training_rows', 0):,} rows from "
+        f"{', '.join(meta.get('datasets', [])) or 'the research tables'} ({meta.get('first_date')} to "
+        f"{meta.get('last_date')}); test years start {meta.get('test_first_date')}. Details in Model Lab."
+    )
+else:
+    page_link("pages/4_Model_Lab.py", "Train the ML models in Model Lab", icon=":material/model_training:")

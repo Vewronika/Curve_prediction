@@ -133,5 +133,41 @@ class Mode1DriftFix(unittest.TestCase):
             self.assertTrue(math.isclose(base["p_star"], shifted["p_star"], rel_tol=1e-6, abs_tol=1e-9))
 
 
+class NoCrossingPaths(unittest.TestCase):
+    """p* = 0 (no synthetic path crosses B): probability 0 and log probability -inf.
+
+    Before the fix I*(q) came out as 0, so log_crash_probability = -N * I*(q) = 0,
+    which reads as probability 1.
+    """
+
+    def test_all_modes_report_an_impossible_crash_consistently(self):
+        from method import algorithm_plus
+
+        P_prior, P = _market(11, 10, 30, 30, 0.005)
+        args = (P_prior, P, 10, 30, 30, 3, -0.30)
+        runs = {
+            "mode1": _quiet(algorithm.run_algorithm, P_prior.tolist(), P.tolist(), *args[2:]),
+            "mode2": _quiet(algorithm.run_algorithm_mode2, P_prior.tolist(), P.tolist(), *args[2:]),
+            "mode1_fast": run_algorithm_fast(*args),
+            "mode2_fast": run_algorithm_mode2_fast(*args),
+            "mode1_plus": algorithm_plus.run_algorithm_mode1_plus(*args),
+            "mode2_plus": algorithm_plus.run_algorithm_mode2_plus(*args),
+        }
+        for name, result in runs.items():
+            with self.subTest(name):
+                self.assertEqual(result["p_star"], 0.0)
+                self.assertEqual(result["crash_probability"], 0.0)
+                self.assertEqual(result["I_q"], math.inf)
+                self.assertEqual(result["log_crash_probability"], -math.inf)
+                self.assertTrue(result["underflow_flag"])
+
+    def test_positive_p_star_is_unchanged_by_the_fix(self):
+        P_prior, P = _market(1, 10, 30, 30, 0.02)
+        result = run_algorithm_fast(P_prior, P, 10, 30, 30, 3, -0.10)
+        self.assertGreater(result["p_star"], 0.0)
+        self.assertTrue(math.isfinite(result["I_q"]))
+        self.assertTrue(math.isfinite(result["log_crash_probability"]))
+
+
 if __name__ == "__main__":
     unittest.main()

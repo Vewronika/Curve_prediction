@@ -15,6 +15,7 @@ from pathlib import Path
 import plotly.graph_objects as go
 import plotly.io as pio
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
 # --------------------------------------------------------------------------
 # Palette (keep in sync with .streamlit/config.toml and ui/style.css)
@@ -127,3 +128,15 @@ def stepper(labels: list[str], current: int) -> None:
             f'<span class="lbl">{escape(label)}</span>{bar}</div>'
         )
     st.html(f'<div class="cp-stepper">{"".join(items)}</div>')
+
+
+def page_link(page: str, label: str, icon: str | None = None) -> None:
+    """A link to another page of the app.
+
+    Pages are registered by ``app.py``. When a page script runs on its own (for example in tests),
+    a plain hint is shown instead of failing.
+    """
+    try:
+        st.page_link(page, label=label, icon=icon)
+    except StreamlitAPIException:
+        st.caption(f"{label}: open it from the sidebar.")

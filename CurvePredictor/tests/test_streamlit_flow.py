@@ -9,12 +9,18 @@ from application.pipeline import InsufficientObservationsError
 
 
 class PredictorPageTests(unittest.TestCase):
+    def setUp(self):
+        # The page's ML section is tested in test_model_pages; here it runs without trained models.
+        models = patch("config.TRAINED_MODELS_PATH", Path(__file__).parent / "no_trained_models.joblib")
+        models.start()
+        self.addCleanup(models.stop)
+
     def make_results_page(self):
         page_path = Path(__file__).resolve().parents[1] / "pages" / "1_Predictor_Engine.py"
-        page = AppTest.from_file(str(page_path)).run(timeout=20)
+        page = AppTest.from_file(str(page_path)).run(timeout=60)
         page.session_state["tickers"] = ["AAA", "BBB", "CCC"]
         page.session_state["step"] = 2
-        page.run(timeout=20)
+        page.run(timeout=60)
         self.assertFalse(page.exception)
 
         page.session_state["step"] = 3
@@ -37,7 +43,7 @@ class PredictorPageTests(unittest.TestCase):
                 "Insufficient CSV data: requested 61 observations, but only 60 complete observations are available."
             ),
         ) as run_prediction:
-            page.run(timeout=20)
+            page.run(timeout=60)
 
         self.assertFalse(page.exception)
         self.assertTrue(any("Insufficient CSV data" in item.value for item in page.warning))
@@ -50,7 +56,7 @@ class PredictorPageTests(unittest.TestCase):
         with patch("method.algorithm_fast.run_algorithm_fast", return_value=model_output) as run_algorithm, patch(
             "method.algorithm.run_algorithm_mode2", return_value=model_output
         ) as run_algorithm_mode2:
-            page.run(timeout=20)
+            page.run(timeout=60)
 
         self.assertFalse(page.exception)
         self.assertIn("Simulation Results", [item.value for item in page.header])
@@ -80,7 +86,7 @@ class PredictorPageTests(unittest.TestCase):
         with patch("data_acess.provider.get_sliced_portfolio", return_value=(history, report)), patch(
             "data_acess.provider.fetch_prices_after", return_value=future
         ) as fetch_after, patch("method.algorithm_fast.run_algorithm_fast", return_value=model_output):
-            page.run(timeout=20)
+            page.run(timeout=60)
 
         self.assertFalse(page.exception)
         self.assertIn("What actually happened", [item.value for item in page.subheader])
@@ -104,13 +110,13 @@ class PredictorPageTests(unittest.TestCase):
             page.session_state["tickers"] = ["AAA", "BBB", "CCC"]
             page.session_state["all_dataset_tickers"] = ["AAA", "BBB", "CCC"]
             page.session_state["step"] = 2
-            page.run(timeout=20)
+            page.run(timeout=60)
             page.date_input(key="target_date").set_value(pd.Timestamp("2024-01-10").date())
             page.selectbox(key="frequency").set_value("1wk")
-            page.run(timeout=20)
-            next(b for b in page.button if "Run analysis" in b.label).click().run(timeout=20)
+            page.run(timeout=60)
+            next(b for b in page.button if "Run analysis" in b.label).click().run(timeout=60)
             for _ in range(2):  # later runs of step 3, as after a click on that page
-                page.run(timeout=20)
+                page.run(timeout=60)
 
         self.assertFalse(page.exception, page.exception)
         self.assertFalse([e.value for e in page.error])

@@ -15,3 +15,6 @@ ML_MODEL_PATHS = {
     "gradient_boosting": GRADIENT_BOOSTING_MODEL_PATH,
     "mlp": MLP_MODEL_PATH,
 }
+# Models trained on the research history tables (train_models.py or the Model Lab page).
+TRAINED_MODELS_PATH = os.path.join(BASE_DIR, "artifacts", "ml", "curvepredictor_models.joblib")
+HISTORY_DIR = os.path.join(BASE_DIR, "artifacts", "history")

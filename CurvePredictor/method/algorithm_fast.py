@@ -277,6 +277,10 @@ def find_rate_function_I(q, p_star, w_star, d, L, W, beta_star, tolerance=1e-6, 
     """Bisection on theta so that the tilted default share equals q; returns I*(q)."""
     if q <= p_star:
         return 0.0, w_star
+    if p_star <= 0.0:
+        # No synthetic path crossed: no tilt reaches q, the rate is infinite
+        # (same as algorithm.py).
+        return math.inf, w_star
 
     theta_low = 0.0
     theta_high = 0.5

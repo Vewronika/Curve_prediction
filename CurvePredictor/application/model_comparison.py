@@ -1,31 +1,86 @@
-"""Run the available model variants against one saved Predictor Engine input."""
+"""All crash-probability models side by side for one Predictor Engine input.
+
+For the run's prices and settings this computes:
+
+* the four algorithm modes (Mode 1 and 2, and the research versions 1+ and 2+),
+  with the fast implementations (same results as ``method/algorithm.py``);
+* the ML models and the meta-model trained on the research history tables
+  (``train_models.py`` or the Model Lab page);
+* the model that did best on the test years for similar setups (the "model
+  selector"), and notes where the run lies outside the training range.
+"""
 from __future__ import annotations
 
-import math
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
 
 import pandas as pd
 
-from application.pipeline import PredictionRun, run_prediction
-from config import ML_MODEL_PATHS
-from machine_learning.baseline import load_model_artifact, predict_probability
-from machine_learning.dataset import build_prediction_features
+from config import TRAINED_MODELS_PATH
+from data_acess import math_adapter
+from machine_learning.features import model_features, outside_training_range, run_feature_row
+from machine_learning.stacking import (
+    ALGORITHM_MODES,
+    BASE_MODELS,
+    DESCRIPTIONS,
+    META,
+    TrainedModels,
+    label,
+    load_models,
+    predict_frame,
+    recommend,
+)
+from method import algorithm_fast, algorithm_plus
 
-
-MODE2_MODEL = "Algorithm Mode 2"
-DUMMY_MODEL = "Dummy prior"
-LOGISTIC_MODEL = "Logistic regression"
-RANDOM_FOREST_MODEL = "Random forest"
-GRADIENT_BOOSTING_MODEL = "Gradient boosting"
-MLP_MODEL = "MLP neural network"
-SAVED_ML_MODELS = {
-    DUMMY_MODEL: ML_MODEL_PATHS["dummy_prior"],
-    LOGISTIC_MODEL: ML_MODEL_PATHS["logistic_regression"],
-    RANDOM_FOREST_MODEL: ML_MODEL_PATHS["random_forest"],
-    GRADIENT_BOOSTING_MODEL: ML_MODEL_PATHS["gradient_boosting"],
-    MLP_MODEL: ML_MODEL_PATHS["mlp"],
+_RUNNERS = {
+    "mode1": algorithm_fast.run_algorithm_fast,
+    "mode2": algorithm_fast.run_algorithm_mode2_fast,
+    "mode1plus": algorithm_plus.run_algorithm_mode1_plus,
+    "mode2plus": algorithm_plus.run_algorithm_mode2_plus,
 }
+
+
+@dataclass
+class ModelEstimate:
+    key: str
+    label: str
+    kind: str                     # "algorithm", "ml" or "meta"
+    probability: float | None
+    description: str
+    test_brier: float | None = None
+    test_skill: float | None = None
+    status: str = "Completed"
+
+
+@dataclass
+class Comparison:
+    estimates: list[ModelEstimate]
+    final: ModelEstimate | None = None          # the meta-model, when trained models exist
+    recommendation: dict | None = None
+    notes: list[str] = field(default_factory=list)
+    models_available: bool = False
+    metadata: dict = field(default_factory=dict)
+
+    def table(self) -> pd.DataFrame:
+        return pd.DataFrame([e.__dict__ for e in self.estimates])
+
+
+def load_trained_models(path: str | Path = TRAINED_MODELS_PATH) -> TrainedModels | None:
+    """The saved models, or None when none have been trained yet."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    return load_models(path)
+
+
+def algorithm_outputs(prices: pd.DataFrame, *, k_prior: int, k: int, k_target: int, b_percent: float,
+                      modes=ALGORITHM_MODES) -> dict[str, dict]:
+    """Full outputs of the requested algorithm modes for the run's prices."""
+    prior_inputs, active_inputs, n_assets = math_adapter.df_to_math_inputs(prices, k_prior, k)
+    outputs = {}
+    for mode in modes:
+        outputs[mode] = _RUNNERS[mode](prior_inputs, active_inputs, n_assets, k_prior, k, k_target, b_percent / 100.0)
+    return outputs
 
 
 def compare_models(
@@ -35,161 +90,49 @@ def compare_models(
     k: int,
     k_target: int,
     b_percent: float,
-    frequency: str,
-    selected_models: Iterable[str],
-) -> tuple[PredictionRun, list[dict[str, object]]]:
-    """Rerun the original algorithm and selected models on the same price panel."""
-    selected = set(selected_models)
-    run = run_prediction(
-        data_mode="csv",
-        custom_prices=prices,
-        k_prior=k_prior,
-        k=k,
-        k_target=k_target,
-        b_percent=b_percent,
-        include_mode2=MODE2_MODEL in selected,
-    )
+    frequency: str = "1d",
+    trained: TrainedModels | None = None,
+) -> Comparison:
+    """Every available model's crash probability for one input."""
+    outputs = algorithm_outputs(prices, k_prior=k_prior, k=k, k_target=k_target, b_percent=b_percent)
+    scores = trained.scores if trained is not None else None
 
-    rows: list[dict[str, object]] = [
-        _probability_row("Original algorithm", run.model_output, "Completed")
-    ]
-    if MODE2_MODEL in selected:
-        if run.mode2_output is None:
-            rows.append(_status_row(MODE2_MODEL, "No result returned"))
-        else:
-            rows.append(_probability_row(MODE2_MODEL, run.mode2_output, "Completed"))
+    def scored(key):
+        if scores is None or key not in scores.index:
+            return None, None
+        return float(scores.loc[key, "brier"]), float(scores.loc[key, "skill"])
 
-    for model_name, model_path in SAVED_ML_MODELS.items():
-        if model_name not in selected:
-            continue
-        rows.append(
-            _run_saved_ml_model(
-                model_name=model_name,
-                prices=run.prices,
-                k_prior=k_prior,
-                k=k,
-                k_target=k_target,
-                b_percent=b_percent,
-                frequency=frequency,
-                model_path=model_path,
-            )
+    estimates = []
+    for mode, output in outputs.items():
+        brier, skill = scored(mode)
+        estimates.append(ModelEstimate(mode, label(mode), "algorithm", float(output["crash_probability"]),
+                                       DESCRIPTIONS[mode], brier, skill))
+    comparison = Comparison(estimates=estimates)
+    if trained is None:
+        comparison.notes.append(
+            "No trained ML models yet. Train them in Model Lab (or run `python train_models.py`)."
         )
+        return comparison
 
-    return run, rows
-
-
-def _run_saved_ml_model(
-    *,
-    model_name: str,
-    prices: pd.DataFrame,
-    k_prior: int,
-    k: int,
-    k_target: int,
-    b_percent: float,
-    frequency: str,
-    model_path: str | Path,
-) -> dict[str, object]:
-    path = Path(model_path)
-    if not path.exists():
-        if model_name == DUMMY_MODEL:
-            return _status_row(
-                model_name,
-                "Not saved yet; train either ML model in Model Lab to create it",
-            )
-        return _status_row(model_name, "No trained model artifact is saved")
-
-    try:
-        artifact = load_model_artifact(path)
-        metadata = artifact.get("metadata", {})
-        is_dummy = metadata.get("model_name") == "dummy_prior"
-        reason = None if is_dummy else _incompatibility_reason(
-            prices=prices,
-            k_prior=k_prior,
-            k=k,
-            k_target=k_target,
-            b_percent=b_percent,
-            frequency=frequency,
-            metadata=metadata,
-        )
-        if reason:
-            return _status_row(model_name, reason)
-
-        features = build_prediction_features(
-            prices,
-            k_prior=k_prior,
-            k_active=k,
-            horizon=k,
-            k_target=k_target,
-            b_percent=b_percent,
-        )
-        probability = predict_probability(
-            artifact["model"], features, artifact["feature_columns"]
-        )
-        trained_tickers = set(metadata.get("tickers", []))
-        same_portfolio = set(prices.columns) == trained_tickers
-        note = "Completed"
-        if is_dummy:
-            note = "Pooled training-set prior; ignores input features and settings"
-        if not same_portfolio:
-            note += "; portfolio composition differs from training"
-        return {
-            "Model": model_name,
-            "Probability": probability,
-            "Status": note,
-        }
-    except Exception as exc:
-        return _status_row(model_name, f"Could not run model: {exc}")
+    row = run_feature_row(prices, k_prior=k_prior, k=k, k_target=k_target, b_percent=b_percent, interval=frequency)
+    for mode in trained.modes:
+        row[f"{mode}_probability"] = float(outputs[mode]["crash_probability"])
+    predictions = predict_frame(trained, row).iloc[0]
+    for key in [m for m in BASE_MODELS] + [META]:
+        brier, skill = scored(key)
+        kind = "meta" if key == META else "ml"
+        estimates.append(ModelEstimate(key, label(key), kind, float(predictions[key]), DESCRIPTIONS[key], brier, skill))
+    comparison.final = estimates[-1]
+    comparison.models_available = True
+    comparison.metadata = dict(trained.metadata)
+    barrier_z = float(model_features(row)["barrier_z"].iloc[0])
+    comparison.recommendation = recommend(trained, prices.shape[1], barrier_z)
+    comparison.notes.extend(outside_training_range(
+        {"N": prices.shape[1], "K": k, "K_prior": k_prior, "B": b_percent, "q": k_target / prices.shape[1],
+         "interval": frequency},
+        trained.trained_range,
+    ))
+    return comparison
 
 
-def _incompatibility_reason(
-    *,
-    prices: pd.DataFrame,
-    k_prior: int,
-    k: int,
-    k_target: int,
-    b_percent: float,
-    frequency: str,
-    metadata: dict,
-) -> str | None:
-    if frequency != "1d":
-        return "This saved model supports daily data only"
-    windows = [tuple(values) for values in metadata.get("window_triples", [])]
-    if (k_prior, k, k) not in windows:
-        return f"Unsupported windows; trained windows are {windows}"
-    supported_barriers = metadata.get("b_percents", [])
-    if not any(
-        _same_number(b_percent, value) for value in supported_barriers
-    ):
-        return f"Unsupported B; trained barriers are {supported_barriers}"
-    if k_target not in metadata.get("supported_k_targets", []):
-        return (
-            "Unsupported crash count; trained k values are "
-            f"{metadata.get('supported_k_targets', [])}"
-        )
-    if prices.shape[1] != metadata.get("asset_count"):
-        return (
-            f"Unsupported portfolio size N={prices.shape[1]}; trained size is "
-            f"N={metadata.get('asset_count')}"
-        )
-    return None
-
-
-def _same_number(left: object, right: object) -> bool:
-    try:
-        return math.isclose(float(left), float(right))
-    except (TypeError, ValueError, OverflowError):
-        return False
-
-
-def _probability_row(
-    name: str, output: dict[str, object], status: str
-) -> dict[str, object]:
-    return {
-        "Model": name,
-        "Probability": float(output["crash_probability"]),
-        "Status": status,
-    }
-
-
-def _status_row(name: str, status: str) -> dict[str, object]:
-    return {"Model": name, "Probability": None, "Status": status}
+__all__ = ["Comparison", "ModelEstimate", "algorithm_outputs", "compare_models", "load_trained_models"]

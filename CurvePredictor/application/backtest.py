@@ -25,15 +25,12 @@ import pandas as pd
 from scipy.stats import rankdata
 
 from machine_learning.history_dataset import RunSetup, build_history_dataset
+from machine_learning.stacking import BASE_MODELS, LABELS as STACK_LABELS, META, predict_frame
 
 HISTORY_DIR = Path(__file__).resolve().parents[1] / "artifacts" / "history"
 
-MODEL_LABELS = {
-    "mode1": "Mode 1",
-    "mode2": "Mode 2",
-    "mode1plus": "Mode 1+",
-    "mode2plus": "Mode 2+",
-}
+MODEL_LABELS = dict(STACK_LABELS)
+ML_KEYS = [*BASE_MODELS, META]
 
 # Columns the page needs; everything else in a history table is ML features.
 _BASE_COLUMNS = [
@@ -281,6 +278,28 @@ def prefill_from_run(context: dict, universe: str | None = None) -> dict:
     return prefill
 
 
+def attach_holdout(rows: pd.DataFrame, holdout: pd.DataFrame | None, table_name: str) -> pd.DataFrame:
+    """Add the ML models' test-year predictions to research-table rows (NaN outside the test years)."""
+    if holdout is None or holdout.empty:
+        return rows
+    part = holdout[holdout["table"] == table_name] if "table" in holdout else holdout
+    if part.empty:
+        return rows
+    keys = [c for c in ("dataset", "interval", "portfolio_id", "cutoff", "setup_id") if c in rows and c in part]
+    columns = [f"{k}_probability" for k in ML_KEYS if f"{k}_probability" in part]
+    merged = rows.merge(part[keys + columns].drop_duplicates(keys), on=keys, how="left")
+    return merged
+
+
+def add_ml_predictions(table: pd.DataFrame, trained) -> pd.DataFrame:
+    """Probabilities of the trained ML models and meta-model for every row of a backtest table."""
+    predictions = predict_frame(trained, table)
+    out = table.copy()
+    for key in ML_KEYS:
+        out[f"{key}_probability"] = predictions[key].to_numpy()
+    return out
+
+
 def crash_spans(rows: pd.DataFrame) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
     """Runs of consecutive crash dates, as (first, last) pairs for chart shading."""
     spans = []
@@ -298,7 +317,8 @@ def crash_spans(rows: pd.DataFrame) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
 
 
 __all__ = [
-    "HISTORY_DIR", "MODEL_LABELS", "Scores", "area_under_curve", "calibration_table",
+    "HISTORY_DIR", "ML_KEYS", "MODEL_LABELS", "Scores", "add_ml_predictions", "area_under_curve",
+    "attach_holdout", "calibration_table",
     "crash_spans", "describe_table", "estimated_dates", "list_history_tables",
     "load_history_table", "mode_of", "model_label", "prefill_from_run", "probability_columns", "rows_needed",
     "run_live_backtest", "score_forecasts", "setup_rows", "top_risk_dates",

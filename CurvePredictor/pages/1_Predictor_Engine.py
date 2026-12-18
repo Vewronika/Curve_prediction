@@ -9,10 +9,13 @@ import pandas as pd
 from data_acess.provider import parse_uploaded_csv
 from data_acess.db_utils import fetch_all_dataset_names, fetch_companies_by_dataset
 from application.backtest import prefill_from_run
+from application.model_comparison import compare_models
+from application.trained_models import cached_trained_models
+from machine_learning.stacking import label as stacking_label
 from method import algorithm_fast
 from application.outcome import check_market_outcome
 from application.pipeline import InsufficientObservationsError, run_prediction
-from ui import ACCENT, DIVERGING, MUTED, MUTED_LINE, RISK, page_header, stepper
+from ui import ACCENT, DIVERGING, MUTED, MUTED_LINE, RISK, page_header, page_link, stepper
 
 
 def is_positive_whole_number(value):
@@ -70,7 +73,40 @@ def edit_settings():
 def reset_wizard():
     st.session_state.step = 1
 
-def render_outcome_card(prices, *, is_market_data, k_prior, k, k_target, b_percent, interval, probability):
+def render_other_models(prices, *, k_prior, k, k_target, b_percent, interval):
+    """A compact row with the research modes and the meta-model; returns the meta-model probability."""
+    try:
+        trained = cached_trained_models()
+        comparison = compare_models(prices=prices, k_prior=k_prior, k=k, k_target=k_target,
+                                    b_percent=b_percent, frequency=interval, trained=trained)
+    except Exception as exc:  # the main result stays valid if the extra models fail
+        st.caption(f"Other models could not run: {exc}")
+        return None
+    values = {e.key: e.probability for e in comparison.estimates}
+    st.markdown("**Other models for the same input**")
+    cols = st.columns(3)
+    cols[0].metric("Mode 1+", f"{values['mode1plus'] * 100:.2f}%",
+                   help="Mode 1 with total volatility, trend uncertainty and correlated crashes.")
+    if comparison.final is not None:
+        cols[1].metric("Meta-model", f"{comparison.final.probability * 100:.2f}%",
+                       help="A neural network that combines the algorithm and the ML models, trained on research history.")
+    else:
+        cols[1].metric("Meta-model", "not trained", help="Train the models in Model Lab.")
+    if comparison.recommendation:
+        rec = comparison.recommendation
+        best = rec["best_model"]
+        cols[2].metric(stacking_label(best), f"{values.get(best, float('nan')) * 100:.2f}%",
+                       help=f"The most accurate model on past test years for similar setups "
+                            f"({rec['size']}, {rec['barrier']}).")
+        st.caption(f"{stacking_label(best)} was the most accurate model on past setups like this one "
+                   f"({rec['size']}, {rec['barrier']}).")
+    for note in comparison.notes:
+        st.caption("Note: " + note)
+    page_link("pages/3_Model_Comparison.py", "Compare all models for this run", icon=":material/compare_arrows:")
+    return comparison.final.probability if comparison.final is not None else None
+
+
+def render_outcome_card(prices, *, is_market_data, k_prior, k, k_target, b_percent, interval, probability, combined=None):
     """Show whether the forecast event really happened after the target date."""
     st.subheader("What actually happened")
     if not is_market_data:
@@ -121,10 +157,13 @@ def render_outcome_card(prices, *, is_market_data, k_prior, k, k_target, b_perce
             f"Run this again after the next {k} {steps_word} to see the outcome."
         )
 
-    col1, col2, col3 = st.columns(3)
-    col1.metric("Forecast probability", f"{probability * 100:.2f}%")
-    col2.metric(f"Reached B ({k_target} needed)", f"{crossed} of {n}")
-    col3.metric("Steps observed", f"{outcome.steps_observed} / {k}")
+    columns = st.columns(4 if combined is not None else 3)
+    columns[0].metric("Mode 1", f"{probability * 100:.2f}%", help="The original algorithm's forecast.")
+    if combined is not None:
+        columns[1].metric("Meta-model", f"{combined * 100:.2f}%", help="The combined ML forecast.")
+    columns[-2].metric("Reached B", f"{crossed} of {n}", help=f"{k_target} needed for the event.")
+    columns[-1].metric("Steps seen", f"{outcome.steps_observed} / {k}",
+                       help="Steps of the forecast window with real prices so far.")
 
     if outcome.missing_assets:
         st.warning(
@@ -629,13 +668,17 @@ elif st.session_state.step == 3:
                 f"{results['crash_probability'] * 100:.4f}%",
             )
         st.caption(
-            "This page runs the original stochastic algorithm (Mode 1) with a faster implementation that gives the same result. "
-            "Open Model comparison to run it alongside selected model variants."
+            "This page runs the original stochastic algorithm (Mode 1) with a faster implementation that gives the same result."
+        )
+        combined = render_other_models(
+            raw_df, k_prior=K_prior, k=K, k_target=k_target, b_percent=b_percent,
+            interval=st.session_state.get("frequency", "1d"),
         )
 
         st.markdown("---")
         render_outcome_card(
             raw_df,
+            combined=combined,
             is_market_data=is_market_data,
             k_prior=K_prior,
             k=K,
